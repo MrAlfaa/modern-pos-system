@@ -1,0 +1,381 @@
+using Microsoft.AspNetCore.Identity;
+using ModernPosSystem.Helpers;
+using ModernPosSystem.Models;
+using ModernPosSystem.Repositories;
+using MongoDB.Driver;
+
+namespace ModernPosSystem.Services;
+
+public class DataSeeder(
+    IRepository<Role> roleRepository,
+    IRepository<AppForm> formRepository,
+    IRepository<RoleFormPermission> permissionRepository,
+    IRepository<SystemUser> userRepository,
+    IRepository<Category> categoryRepository,
+    IRepository<Supplier> supplierRepository,
+    IRepository<Customer> customerRepository,
+    IRepository<Product> productRepository,
+    IRepository<Purchase> purchaseRepository,
+    IRepository<Sale> saleRepository,
+    IRepository<ProductForecast> forecastRepository,
+    IRepository<AppSetting> settingRepository,
+    IMongoDbContext mongoDbContext,
+    IPasswordHasher<SystemUser> passwordHasher) : IDataSeeder
+{
+    public async Task SeedAsync()
+    {
+        await EnsureIndexesAsync();
+        await SeedRolesFormsAndPermissionsAsync();
+        await SeedUsersAsync();
+        await SeedMasterDataAsync();
+        await SeedForecastsAsync();
+        await SeedTransactionsAsync();
+        await SeedSettingsAsync();
+    }
+
+    private async Task EnsureIndexesAsync()
+    {
+        await mongoDbContext.GetCollection<SystemUser>().Indexes.CreateManyAsync(
+        [
+            new CreateIndexModel<SystemUser>(Builders<SystemUser>.IndexKeys.Ascending(x => x.Username), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<SystemUser>(Builders<SystemUser>.IndexKeys.Ascending(x => x.Email))
+        ]);
+
+        await mongoDbContext.GetCollection<Product>().Indexes.CreateManyAsync(
+        [
+            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.ProductCode), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.Barcode), new CreateIndexOptions { Unique = true })
+        ]);
+
+        await mongoDbContext.GetCollection<Customer>().Indexes.CreateOneAsync(
+            new CreateIndexModel<Customer>(Builders<Customer>.IndexKeys.Ascending(x => x.CustomerCode), new CreateIndexOptions { Unique = true }));
+
+        await mongoDbContext.GetCollection<Supplier>().Indexes.CreateOneAsync(
+            new CreateIndexModel<Supplier>(Builders<Supplier>.IndexKeys.Ascending(x => x.SupplierCode), new CreateIndexOptions { Unique = true }));
+
+        await mongoDbContext.GetCollection<Sale>().Indexes.CreateManyAsync(
+        [
+            new CreateIndexModel<Sale>(Builders<Sale>.IndexKeys.Ascending(x => x.InvoiceNo), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<Sale>(Builders<Sale>.IndexKeys.Ascending(x => x.SaleDate))
+        ]);
+
+        await mongoDbContext.GetCollection<Purchase>().Indexes.CreateOneAsync(
+            new CreateIndexModel<Purchase>(Builders<Purchase>.IndexKeys.Ascending(x => x.GrnDate)));
+    }
+
+    private async Task SeedRolesFormsAndPermissionsAsync()
+    {
+        var roles = await roleRepository.GetAllAsync();
+        if (roles.Count == 0)
+        {
+            await roleRepository.AddRangeAsync(
+            [
+                new Role { Name = "Admin", Description = "Full system administration", CreatedBy = "seed" },
+                new Role { Name = "Cashier", Description = "POS and customer operations", CreatedBy = "seed" },
+                new Role { Name = "Manager", Description = "Store oversight, reports and forecasting", CreatedBy = "seed" }
+            ]);
+            roles = await roleRepository.GetAllAsync();
+        }
+
+        if (await formRepository.CountAsync() == 0)
+        {
+            await formRepository.AddRangeAsync(
+            [
+                new AppForm { Key = FormModules.PosBilling, Name = "POS Billing", Icon = "bi bi-cart3", Route = "/Pos", SortOrder = 1, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Dashboard, Name = "Dashboard", Icon = "bi bi-grid", Route = "/Dashboard", SortOrder = 2, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Products, Name = "Products", Icon = "bi bi-box", Route = "/Products", SortOrder = 3, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Categories, Name = "Categories", Icon = "bi bi-tags", Route = "/Categories", SortOrder = 4, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Inventory, Name = "Inventory", Icon = "bi bi-stack", Route = "/Inventory", SortOrder = 5, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Customers, Name = "Customers", Icon = "bi bi-people", Route = "/Customers", SortOrder = 6, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Suppliers, Name = "Suppliers", Icon = "bi bi-truck", Route = "/Suppliers", SortOrder = 7, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Purchases, Name = "Purchases / GRN", Icon = "bi bi-journal-plus", Route = "/Purchases", SortOrder = 8, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.SalesHistory, Name = "Sales History", Icon = "bi bi-receipt-cutoff", Route = "/SalesHistory", SortOrder = 9, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Reports, Name = "Reports", Icon = "bi bi-file-earmark-bar-graph", Route = "/Reports", SortOrder = 10, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Users, Name = "Users", Icon = "bi bi-person-gear", Route = "/Users", SortOrder = 11, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.RolePermissions, Name = "Role Permissions", Icon = "bi bi-shield-lock", Route = "/RolePermissions", SortOrder = 12, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Forecasting, Name = "Forecasting", Icon = "bi bi-cpu", Route = "/Forecasting", SortOrder = 13, CreatedBy = "seed" },
+                new AppForm { Key = FormModules.Settings, Name = "Settings", Icon = "bi bi-sliders", Route = "/Settings", SortOrder = 14, CreatedBy = "seed" }
+            ]);
+        }
+
+        if (await permissionRepository.CountAsync() == 0)
+        {
+            var adminRole = roles.First(x => x.Name == "Admin");
+            var cashierRole = roles.First(x => x.Name == "Cashier");
+            var managerRole = roles.First(x => x.Name == "Manager");
+            var forms = await formRepository.GetAllAsync();
+            var permissions = new List<RoleFormPermission>();
+
+            permissions.AddRange(forms.Select(form => new RoleFormPermission
+            {
+                RoleId = adminRole.Id,
+                FormKey = form.Key,
+                CanAccess = true,
+                CreatedBy = "seed"
+            }));
+
+            var cashierKeys = new[] { FormModules.PosBilling, FormModules.Customers, FormModules.SalesHistory };
+            permissions.AddRange(forms.Select(form => new RoleFormPermission
+            {
+                RoleId = cashierRole.Id,
+                FormKey = form.Key,
+                CanAccess = cashierKeys.Contains(form.Key),
+                CreatedBy = "seed"
+            }));
+
+            var managerKeys = new[] { FormModules.Dashboard, FormModules.Inventory, FormModules.Reports, FormModules.Forecasting };
+            permissions.AddRange(forms.Select(form => new RoleFormPermission
+            {
+                RoleId = managerRole.Id,
+                FormKey = form.Key,
+                CanAccess = managerKeys.Contains(form.Key),
+                CreatedBy = "seed"
+            }));
+
+            await permissionRepository.AddRangeAsync(permissions);
+        }
+    }
+
+    private async Task SeedUsersAsync()
+    {
+        if (await userRepository.CountAsync() > 0)
+        {
+            return;
+        }
+
+        var roles = await roleRepository.GetAllAsync();
+        var adminRole = roles.First(x => x.Name == "Admin");
+        var cashierRole = roles.First(x => x.Name == "Cashier");
+        var managerRole = roles.First(x => x.Name == "Manager");
+
+        await userRepository.AddRangeAsync(
+        [
+            CreateUser("System Administrator", "admin", "admin@modernpos.local", adminRole, "Admin@123"),
+            CreateUser("Cashier User", "cashier", "cashier@modernpos.local", cashierRole, "Cashier@123"),
+            CreateUser("Store Manager", "manager", "manager@modernpos.local", managerRole, "Manager@123")
+        ]);
+    }
+
+    private async Task SeedMasterDataAsync()
+    {
+        if (await categoryRepository.CountAsync() == 0)
+        {
+            await categoryRepository.AddRangeAsync(
+            [
+                new Category { CategoryId = "CAT-001", CategoryName = "Beverages", Description = "Drinks and refreshment items", CreatedBy = "seed" },
+                new Category { CategoryId = "CAT-002", CategoryName = "Snacks", Description = "Quick snack products", CreatedBy = "seed" },
+                new Category { CategoryId = "CAT-003", CategoryName = "Personal Care", Description = "Daily personal care essentials", CreatedBy = "seed" },
+                new Category { CategoryId = "CAT-004", CategoryName = "Household", Description = "Home and cleaning items", CreatedBy = "seed" },
+                new Category { CategoryId = "CAT-005", CategoryName = "Grocery", Description = "Staple grocery items", CreatedBy = "seed" }
+            ]);
+        }
+
+        if (await supplierRepository.CountAsync() == 0)
+        {
+            await supplierRepository.AddRangeAsync(
+            [
+                new Supplier { SupplierCode = "SUP-001", SupplierName = "FreshLine Distributors", ContactPerson = "Nimal Silva", Phone = "0771000001", Email = "sales@freshline.local", Address = "Colombo 05", CreatedBy = "seed" },
+                new Supplier { SupplierCode = "SUP-002", SupplierName = "Retail Hub Traders", ContactPerson = "Kavindi Perera", Phone = "0771000002", Email = "contact@retailhub.local", Address = "Kandy", CreatedBy = "seed" },
+                new Supplier { SupplierCode = "SUP-003", SupplierName = "Prime Wholesale", ContactPerson = "Ayesha Fernando", Phone = "0771000003", Email = "support@primewholesale.local", Address = "Galle", CreatedBy = "seed" },
+                new Supplier { SupplierCode = "SUP-004", SupplierName = "Urban Supply Co.", ContactPerson = "Ruwan Jayasuriya", Phone = "0771000004", Email = "hello@urbansupply.local", Address = "Negombo", CreatedBy = "seed" },
+                new Supplier { SupplierCode = "SUP-005", SupplierName = "ValueMax Imports", ContactPerson = "Tharushi De Mel", Phone = "0771000005", Email = "orders@valuemax.local", Address = "Kurunegala", CreatedBy = "seed" }
+            ]);
+        }
+
+        if (await customerRepository.CountAsync() == 0)
+        {
+            await customerRepository.AddRangeAsync(
+            [
+                new Customer { CustomerCode = "WALKIN", FullName = "Walk-In Customer", Phone = "-", Email = "", Address = "", LoyaltyPoints = 0, CreatedBy = "seed" },
+                new Customer { CustomerCode = "CUS-001", FullName = "Ishara Wijesinghe", Phone = "0712345678", Email = "ishara@example.com", Address = "Maharagama", LoyaltyPoints = 120, CreatedBy = "seed" },
+                new Customer { CustomerCode = "CUS-002", FullName = "Dinuka Abeysekara", Phone = "0723456789", Email = "dinuka@example.com", Address = "Panadura", LoyaltyPoints = 86, CreatedBy = "seed" },
+                new Customer { CustomerCode = "CUS-003", FullName = "Nethmi Gunasekara", Phone = "0734567890", Email = "nethmi@example.com", Address = "Matara", LoyaltyPoints = 44, CreatedBy = "seed" },
+                new Customer { CustomerCode = "CUS-004", FullName = "Prabath Senanayake", Phone = "0745678901", Email = "prabath@example.com", Address = "Kurunegala", LoyaltyPoints = 63, CreatedBy = "seed" }
+            ]);
+        }
+
+        if (await productRepository.CountAsync() > 0)
+        {
+            return;
+        }
+
+        var categories = await categoryRepository.GetAllAsync();
+        var suppliers = await supplierRepository.GetAllAsync();
+        var productSeeds = new[]
+        {
+            ("Mineral Water 500ml", "Beverages", 80m, 120m, 45m, 12m),
+            ("Orange Juice 1L", "Beverages", 280m, 360m, 20m, 8m),
+            ("Iced Coffee Can", "Beverages", 150m, 220m, 16m, 6m),
+            ("Energy Drink", "Beverages", 210m, 290m, 14m, 5m),
+            ("Chocolate Cookies", "Snacks", 180m, 260m, 26m, 10m),
+            ("Potato Chips", "Snacks", 130m, 210m, 10m, 8m),
+            ("Mixed Nuts Pack", "Snacks", 220m, 340m, 11m, 6m),
+            ("Granola Bar", "Snacks", 95m, 150m, 32m, 9m),
+            ("Toothpaste Fresh Mint", "Personal Care", 190m, 280m, 18m, 8m),
+            ("Shampoo Herbal", "Personal Care", 340m, 480m, 13m, 7m),
+            ("Hand Wash", "Personal Care", 240m, 360m, 12m, 5m),
+            ("Body Lotion", "Personal Care", 420m, 560m, 9m, 4m),
+            ("Dish Wash Liquid", "Household", 210m, 320m, 17m, 6m),
+            ("Laundry Powder 1kg", "Household", 460m, 620m, 15m, 5m),
+            ("Floor Cleaner", "Household", 260m, 390m, 8m, 4m),
+            ("Tissue Pack", "Household", 90m, 150m, 40m, 12m),
+            ("Basmati Rice 5kg", "Grocery", 1450m, 1680m, 10m, 5m),
+            ("Sugar 1kg", "Grocery", 220m, 270m, 22m, 10m),
+            ("Tea Pack 400g", "Grocery", 590m, 760m, 12m, 6m),
+            ("Cooking Oil 1L", "Grocery", 490m, 620m, 19m, 8m)
+        };
+
+        var products = productSeeds.Select((seed, index) =>
+        {
+            var category = categories.First(x => x.CategoryName == seed.Item2);
+            var supplier = suppliers[index % suppliers.Count];
+            return new Product
+            {
+                ProductId = $"PRD-{index + 1:000}",
+                ProductCode = $"P{index + 1:0000}",
+                Barcode = $"89012345{index + 1:000}",
+                ProductName = seed.Item1,
+                Description = $"{seed.Item1} premium retail item",
+                CategoryId = category.Id,
+                CategoryName = category.CategoryName,
+                SupplierId = supplier.Id,
+                SupplierName = supplier.SupplierName,
+                CostPrice = seed.Item3,
+                SellingPrice = seed.Item4,
+                CurrentStock = seed.Item5,
+                ReorderLevel = seed.Item6,
+                Unit = "pcs",
+                ImageUrl = "/images/product-placeholder.svg",
+                CreatedBy = "seed"
+            };
+        }).ToList();
+
+        await productRepository.AddRangeAsync(products);
+    }
+
+    private async Task SeedForecastsAsync()
+    {
+        if (await forecastRepository.CountAsync() > 0)
+        {
+            return;
+        }
+
+        var products = (await productRepository.GetAllAsync()).Take(10).ToList();
+        var forecasts = new List<ProductForecast>();
+
+        foreach (var product in products)
+        {
+            forecasts.Add(new ProductForecast
+            {
+                ProductId = product.Id,
+                ProductName = product.ProductName,
+                ProductCode = product.ProductCode,
+                ForecastDate = DateTime.UtcNow.Date.AddDays(1),
+                PredictedQuantity = Random.Shared.Next(4, 18),
+                ForecastPeriod = ForecastPeriod.NextDay,
+                ModelName = "Research Demo Forecast v1",
+                ReorderSuggestedQty = product.CurrentStock <= product.ReorderLevel ? Random.Shared.Next(8, 20) : 0,
+                RiskLevel = product.CurrentStock <= product.ReorderLevel ? RiskLevel.High : RiskLevel.Medium,
+                CreatedBy = "seed"
+            });
+
+            forecasts.Add(new ProductForecast
+            {
+                ProductId = product.Id,
+                ProductName = product.ProductName,
+                ProductCode = product.ProductCode,
+                ForecastDate = DateTime.UtcNow.Date.AddDays(7),
+                PredictedQuantity = Random.Shared.Next(18, 65),
+                ForecastPeriod = ForecastPeriod.NextWeek,
+                ModelName = "Research Demo Forecast v1",
+                ReorderSuggestedQty = product.CurrentStock <= product.ReorderLevel ? Random.Shared.Next(12, 30) : 0,
+                RiskLevel = product.CurrentStock <= product.ReorderLevel ? RiskLevel.High : RiskLevel.Low,
+                CreatedBy = "seed"
+            });
+        }
+
+        await forecastRepository.AddRangeAsync(forecasts);
+    }
+
+    private async Task SeedTransactionsAsync()
+    {
+        if (await purchaseRepository.CountAsync() > 0 || await saleRepository.CountAsync() > 0)
+        {
+            return;
+        }
+
+        var products = await productRepository.GetAllAsync();
+        var suppliers = await supplierRepository.GetAllAsync();
+        var customers = await customerRepository.GetAllAsync();
+
+        await purchaseRepository.AddAsync(new Purchase
+        {
+            GrnNumber = "GRN-SEED-001",
+            SupplierId = suppliers.First().Id,
+            SupplierName = suppliers.First().SupplierName,
+            GrnDate = DateTime.UtcNow.AddDays(-3),
+            TotalAmount = 8600,
+            ReceivedByName = "System Seeder",
+            CreatedBy = "seed",
+            Items =
+            [
+                new PurchaseItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Quantity = 20, CostPrice = products[0].CostPrice, LineTotal = 20 * products[0].CostPrice },
+                new PurchaseItem { ProductId = products[4].Id, ProductCode = products[4].ProductCode, ProductName = products[4].ProductName, Quantity = 15, CostPrice = products[4].CostPrice, LineTotal = 15 * products[4].CostPrice }
+            ]
+        });
+
+        await saleRepository.AddAsync(new Sale
+        {
+            InvoiceNo = "INV-SEED-001",
+            SaleDate = DateTime.UtcNow.AddDays(-1),
+            CustomerId = customers.First().Id,
+            CustomerName = customers.First().FullName,
+            IsWalkInCustomer = true,
+            CashierName = "Cashier User",
+            PaymentMethod = PaymentMethod.Cash,
+            Subtotal = 1350,
+            DiscountTotal = 50,
+            TaxAmount = 0,
+            GrandTotal = 1300,
+            AmountReceived = 1500,
+            BalanceReturn = 200,
+            CreatedBy = "seed",
+            Items =
+            [
+                new SaleItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Barcode = products[0].Barcode, Quantity = 3, UnitPrice = products[0].SellingPrice, DiscountAmount = 0, LineTotal = 3 * products[0].SellingPrice },
+                new SaleItem { ProductId = products[5].Id, ProductCode = products[5].ProductCode, ProductName = products[5].ProductName, Barcode = products[5].Barcode, Quantity = 2, UnitPrice = products[5].SellingPrice, DiscountAmount = 50, LineTotal = (2 * products[5].SellingPrice) - 50 }
+            ]
+        });
+    }
+
+    private async Task SeedSettingsAsync()
+    {
+        if (await settingRepository.CountAsync() > 0)
+        {
+            return;
+        }
+
+        await settingRepository.AddRangeAsync(
+        [
+            new AppSetting { Key = "ShopName", Value = "Modern POS Research Lab", Description = "Brand name shown in the header and invoice", CreatedBy = "seed" },
+            new AppSetting { Key = "DefaultTaxRate", Value = "0", Description = "Default tax percentage placeholder for later use", CreatedBy = "seed" },
+            new AppSetting { Key = "ForecastingProvider", Value = "MockForecastService", Description = "Future ML provider integration point", CreatedBy = "seed" }
+        ]);
+    }
+
+    private SystemUser CreateUser(string fullName, string username, string email, Role role, string password)
+    {
+        var user = new SystemUser
+        {
+            FullName = fullName,
+            Username = username,
+            Email = email,
+            RoleId = role.Id,
+            RoleName = role.Name,
+            CreatedBy = "seed"
+        };
+
+        user.PasswordHash = passwordHasher.HashPassword(user, password);
+        return user;
+    }
+}

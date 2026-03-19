@@ -1,0 +1,73 @@
+@model LoginViewModel
+@{
+    Layout = "_AuthLayout";
+    ViewData["Title"] = "Secure Login";
+}
+
+<section class="auth-hero">
+    <div class="auth-hero-copy">
+        <span class="chip-inline mb-4"><i class="bi bi-shield-check"></i> Production-style final year project</span>
+        <h1 class="display-4 fw-bold mb-3">Modern POS platform built for daily retail operations and future AI forecasting.</h1>
+        <p class="lead text-white-50 mb-0">Manage checkout, stock, suppliers, reports, permissions, and forecast-ready analytics from one responsive dashboard.</p>
+
+        <div class="metric-strip">
+            <div class="metric-pill">
+                <small class="text-white-50">Billing Focus</small>
+                <div class="fs-4 fw-bold">POS First</div>
+            </div>
+            <div class="metric-pill">
+                <small class="text-white-50">Inventory Control</small>
+                <div class="fs-4 fw-bold">Live Stock</div>
+            </div>
+            <div class="metric-pill">
+                <small class="text-white-50">Forecast Ready</small>
+                <div class="fs-4 fw-bold">AI Hooks</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="auth-login-panel">
+        <div class="auth-form-shell">
+            <div class="modern-card p-4 p-lg-5">
+                <div class="mb-4">
+                    <p class="page-eyebrow mb-2">Sign in</p>
+                    <h2 class="fw-bold mb-2">Welcome back</h2>
+                    <p class="text-secondary mb-0">Use the seeded admin, cashier, or manager credentials to explore the system.</p>
+                </div>
+
+                <form asp-action="Login" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-3">
+                        <label asp-for="Username" class="form-label"></label>
+                        <input asp-for="Username" class="form-control form-control-lg" placeholder="Enter username" />
+                        <span asp-validation-for="Username" class="text-danger small"></span>
+                    </div>
+                    <div class="mb-3">
+                        <label asp-for="Password" class="form-label"></label>
+                        <input asp-for="Password" class="form-control form-control-lg" placeholder="Enter password" />
+                        <span asp-validation-for="Password" class="text-danger small"></span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-4">
+                        <div class="form-check">
+                            <input asp-for="RememberMe" class="form-check-input" />
+                            <label asp-for="RememberMe" class="form-check-label"></label>
+                        </div>
+                        <span class="small text-secondary">Secure cookie authentication</span>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100 btn-lg">Login to POS</button>
+                </form>
+
+                <hr class="my-4" />
+                <div class="small text-secondary">
+                    <div><strong>Admin:</strong> admin / Admin@123</div>
+                    <div><strong>Cashier:</strong> cashier / Cashier@123</div>
+                    <div><strong>Manager:</strong> manager / Manager@123</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

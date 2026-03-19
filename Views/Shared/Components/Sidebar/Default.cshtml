@@ -1,0 +1,28 @@
+@model List<ModernPosSystem.ViewModels.SidebarMenuItemViewModel>
+
+<div class="sidebar-brand">
+    <div class="brand-mark">
+        <i class="bi bi-grid-1x2-fill"></i>
+    </div>
+    <div>
+        <h5 class="mb-0">Modern POS</h5>
+        <small>Retail intelligence platform</small>
+    </div>
+</div>
+
+<nav class="sidebar-nav">
+    @foreach (var item in Model)
+    {
+        <a href="@item.Route" class="sidebar-link @(item.IsActive ? "active" : "")">
+            <i class="@item.Icon"></i>
+            <span>@item.Name</span>
+        </a>
+    }
+</nav>
+
+<div class="sidebar-footer">
+    <div class="sidebar-footer-card">
+        <span class="badge rounded-pill text-bg-info">AI Ready</span>
+        <p class="mb-0">Forecasting hooks are already prepared for later ML service integration.</p>
+    </div>
+</div>
