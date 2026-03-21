@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Identity;
 using ModernPosSystem.Helpers;
 using ModernPosSystem.Models;
 using ModernPosSystem.Repositories;
@@ -29,13 +28,9 @@ public class ProductService(
 
     public async Task<ProductFormViewModel> GetFormAsync(string? id = null)
     {
-        var products = await productRepository.GetAllAsync(x => x.IsActive);
         var model = new ProductFormViewModel
         {
-            ProductId = $"PRD-{DateTime.UtcNow:yyyyMMddHHmmss}",
-            ForecastItemCode = products.Count == 0 ? 1 : products.Max(x => x.ForecastItemCode) + 1,
-            SafetyStock = 5,
-            SupplierLeadTimeDays = 3
+            ProductId = $"PRD-{DateTime.UtcNow:yyyyMMddHHmmss}"
         };
 
         if (string.IsNullOrWhiteSpace(id))
@@ -61,9 +56,6 @@ public class ProductService(
         model.SellingPrice = product.SellingPrice;
         model.CurrentStock = product.CurrentStock;
         model.ReorderLevel = product.ReorderLevel;
-        model.ForecastItemCode = product.ForecastItemCode;
-        model.SafetyStock = product.SafetyStock;
-        model.SupplierLeadTimeDays = product.SupplierLeadTimeDays;
         model.Unit = product.Unit;
         model.ImageUrl = product.ImageUrl;
         model.IsActive = product.IsActive;
@@ -128,9 +120,6 @@ public class ProductService(
                 SellingPrice = model.SellingPrice,
                 CurrentStock = model.CurrentStock,
                 ReorderLevel = model.ReorderLevel,
-                ForecastItemCode = model.ForecastItemCode,
-                SafetyStock = model.SafetyStock,
-                SupplierLeadTimeDays = model.SupplierLeadTimeDays,
                 Unit = model.Unit,
                 ImageUrl = imageUrl,
                 IsActive = model.IsActive,
@@ -159,9 +148,6 @@ public class ProductService(
         existing.SellingPrice = model.SellingPrice;
         existing.CurrentStock = model.CurrentStock;
         existing.ReorderLevel = model.ReorderLevel;
-        existing.ForecastItemCode = model.ForecastItemCode;
-        existing.SafetyStock = model.SafetyStock;
-        existing.SupplierLeadTimeDays = model.SupplierLeadTimeDays;
         existing.Unit = model.Unit;
         existing.ImageUrl = imageUrl;
         existing.IsActive = model.IsActive;
@@ -222,7 +208,6 @@ public class ProductService(
         SellingPrice = product.SellingPrice,
         CurrentStock = product.CurrentStock,
         ReorderLevel = product.ReorderLevel,
-        ForecastItemCode = product.ForecastItemCode,
         IsActive = product.IsActive,
         StockStatus = product.CurrentStock <= 0 ? "Out of Stock" : product.CurrentStock <= product.ReorderLevel ? "Low Stock" : "In Stock",
         ImageUrl = string.IsNullOrWhiteSpace(product.ImageUrl) ? "/images/product-placeholder.svg" : product.ImageUrl
@@ -555,141 +540,8 @@ public class SupplierService(IRepository<Supplier> supplierRepository) : ISuppli
         .ToList();
 }
 
-public class UserService(
-    IRepository<SystemUser> userRepository,
-    IRepository<Role> roleRepository,
-    IPasswordHasher<SystemUser> passwordHasher) : IUserService
+public class UserService(IRepository<SystemUser> userRepository) : IUserService
 {
-    public async Task<List<UserListItemViewModel>> GetListAsync() =>
-        (await userRepository.GetAllAsync())
-        .OrderBy(x => x.FullName)
-        .Select(x => new UserListItemViewModel
-        {
-            Id = x.Id,
-            FullName = x.FullName,
-            Username = x.Username,
-            Email = x.Email,
-            RoleName = x.RoleName,
-            IsActive = x.IsActive
-        })
-        .ToList();
-
-    public async Task<UserFormViewModel> GetFormAsync(string? id = null)
-    {
-        var roles = (await roleRepository.GetAllAsync(x => x.IsActive))
-            .OrderBy(x => x.Name)
-            .Select(x => new LookupOptionViewModel { Id = x.Id, Name = x.Name })
-            .ToList();
-
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return new UserFormViewModel { Roles = roles };
-        }
-
-        var user = await userRepository.GetByIdAsync(id);
-        if (user is null)
-        {
-            return new UserFormViewModel { Roles = roles };
-        }
-
-        return new UserFormViewModel
-        {
-            Id = user.Id,
-            FullName = user.FullName,
-            Username = user.Username,
-            Email = user.Email,
-            RoleId = user.RoleId,
-            IsActive = user.IsActive,
-            Roles = roles
-        };
-    }
-
-    public async Task<ServiceResult> SaveAsync(UserFormViewModel model, string userName)
-    {
-        var role = await roleRepository.GetByIdAsync(model.RoleId);
-        if (role is null)
-        {
-            return ServiceResult.Failure("Please select a valid role.");
-        }
-
-        var duplicate = await userRepository.GetFirstOrDefaultAsync(x =>
-            (x.Username.ToLower() == model.Username.ToLower() || x.Email.ToLower() == model.Email.ToLower()) &&
-            x.Id != (model.Id ?? string.Empty));
-
-        if (duplicate is not null)
-        {
-            return ServiceResult.Failure("Username or email already exists.");
-        }
-
-        if (string.IsNullOrWhiteSpace(model.Id))
-        {
-            var user = new SystemUser
-            {
-                FullName = model.FullName.Trim(),
-                Username = model.Username.Trim(),
-                Email = model.Email.Trim(),
-                RoleId = role.Id,
-                RoleName = role.Name,
-                IsActive = model.IsActive,
-                CreatedBy = userName
-            };
-            user.PasswordHash = passwordHasher.HashPassword(user, string.IsNullOrWhiteSpace(model.Password) ? "ChangeMe@123" : model.Password);
-            await userRepository.AddAsync(user);
-            return ServiceResult.Success("User created successfully.");
-        }
-
-        var existing = await userRepository.GetByIdAsync(model.Id);
-        if (existing is null)
-        {
-            return ServiceResult.Failure("User not found.");
-        }
-
-        existing.FullName = model.FullName.Trim();
-        existing.Username = model.Username.Trim();
-        existing.Email = model.Email.Trim();
-        existing.RoleId = role.Id;
-        existing.RoleName = role.Name;
-        existing.IsActive = model.IsActive;
-        if (!string.IsNullOrWhiteSpace(model.Password))
-        {
-            existing.PasswordHash = passwordHasher.HashPassword(existing, model.Password);
-        }
-        existing.UpdatedAt = DateTime.UtcNow;
-        existing.UpdatedBy = userName;
-        await userRepository.UpdateAsync(existing);
-        return ServiceResult.Success("User updated successfully.");
-    }
-
-    public async Task<ServiceResult> ToggleStatusAsync(string id, string userName)
-    {
-        var user = await userRepository.GetByIdAsync(id);
-        if (user is null)
-        {
-            return ServiceResult.Failure("User not found.");
-        }
-
-        user.IsActive = !user.IsActive;
-        user.UpdatedAt = DateTime.UtcNow;
-        user.UpdatedBy = userName;
-        await userRepository.UpdateAsync(user);
-        return ServiceResult.Success("User status updated.");
-    }
-
-    public async Task<ServiceResult> ResetPasswordAsync(string id, string newPassword, string userName)
-    {
-        var user = await userRepository.GetByIdAsync(id);
-        if (user is null)
-        {
-            return ServiceResult.Failure("User not found.");
-        }
-
-        user.PasswordHash = passwordHasher.HashPassword(user, newPassword);
-        user.UpdatedAt = DateTime.UtcNow;
-        user.UpdatedBy = userName;
-        await userRepository.UpdateAsync(user);
-        return ServiceResult.Success("Password reset successfully.");
-    }
-
     public async Task<List<LookupOptionViewModel>> GetCashierLookupAsync() =>
         (await userRepository.GetAllAsync(x => x.IsActive && (x.RoleName == "Cashier" || x.RoleName == "Admin")))
         .OrderBy(x => x.FullName)

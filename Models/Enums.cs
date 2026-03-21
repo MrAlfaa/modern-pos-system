@@ -15,23 +15,3 @@ public enum StockMovementType
     AdjustmentIn = 3,
     AdjustmentOut = 4
 }
-
-public enum ForecastPeriod
-{
-    NextDay = 1,
-    NextWeek = 2
-}
-
-public enum RiskLevel
-{
-    Low = 1,
-    Medium = 2,
-    High = 3
-}
-
-public enum ReorderStatus
-{
-    Healthy = 1,
-    ReorderNow = 2,
-    Critical = 3
-}

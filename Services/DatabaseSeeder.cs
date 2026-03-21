@@ -15,7 +15,6 @@ public class DataSeeder(
     IRepository<Supplier> supplierRepository,
     IRepository<Customer> customerRepository,
     IRepository<Product> productRepository,
-    IRepository<Purchase> purchaseRepository,
     IRepository<Sale> saleRepository,
     IRepository<AppSetting> settingRepository,
     IMongoDbContext mongoDbContext,
@@ -42,8 +41,7 @@ public class DataSeeder(
         await mongoDbContext.GetCollection<Product>().Indexes.CreateManyAsync(
         [
             new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.ProductCode), new CreateIndexOptions { Unique = true }),
-            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.Barcode), new CreateIndexOptions { Unique = true }),
-            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.ForecastItemCode))
+            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.Barcode), new CreateIndexOptions { Unique = true })
         ]);
 
         await mongoDbContext.GetCollection<Customer>().Indexes.CreateOneAsync(
@@ -60,15 +58,6 @@ public class DataSeeder(
 
         await mongoDbContext.GetCollection<Purchase>().Indexes.CreateOneAsync(
             new CreateIndexModel<Purchase>(Builders<Purchase>.IndexKeys.Ascending(x => x.GrnDate)));
-
-        await mongoDbContext.GetCollection<ForecastDocument>().Indexes.CreateManyAsync(
-        [
-            new CreateIndexModel<ForecastDocument>(Builders<ForecastDocument>.IndexKeys
-                .Ascending(x => x.StoreId)
-                .Ascending(x => x.ProductId)
-                .Ascending(x => x.ForecastStartDate)),
-            new CreateIndexModel<ForecastDocument>(Builders<ForecastDocument>.IndexKeys.Ascending(x => x.ForecastGeneratedAt))
-        ]);
     }
 
     private async Task SeedRolesFormsAndPermissionsAsync()
@@ -80,67 +69,94 @@ public class DataSeeder(
             [
                 new Role { Name = "Admin", Description = "Full system administration", CreatedBy = "seed" },
                 new Role { Name = "Cashier", Description = "POS and customer operations", CreatedBy = "seed" },
-                new Role { Name = "Manager", Description = "Store oversight, reports and forecasting", CreatedBy = "seed" }
+                new Role { Name = "Manager", Description = "Store oversight and core operations", CreatedBy = "seed" }
             ]);
             roles = await roleRepository.GetAllAsync();
         }
 
-        if (await formRepository.CountAsync() == 0)
+        var desiredForms = new List<AppForm>
         {
-            await formRepository.AddRangeAsync(
-            [
-                new AppForm { Key = FormModules.PosBilling, Name = "POS Billing", Icon = "bi bi-cart3", Route = "/Pos", SortOrder = 1, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Dashboard, Name = "Dashboard", Icon = "bi bi-grid", Route = "/Dashboard", SortOrder = 2, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Products, Name = "Products", Icon = "bi bi-box", Route = "/Products", SortOrder = 3, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Categories, Name = "Categories", Icon = "bi bi-tags", Route = "/Categories", SortOrder = 4, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Inventory, Name = "Inventory", Icon = "bi bi-stack", Route = "/Inventory", SortOrder = 5, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Customers, Name = "Customers", Icon = "bi bi-people", Route = "/Customers", SortOrder = 6, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Suppliers, Name = "Suppliers", Icon = "bi bi-truck", Route = "/Suppliers", SortOrder = 7, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Purchases, Name = "Purchases / GRN", Icon = "bi bi-journal-plus", Route = "/Purchases", SortOrder = 8, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.SalesHistory, Name = "Sales History", Icon = "bi bi-receipt-cutoff", Route = "/SalesHistory", SortOrder = 9, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Reports, Name = "Reports", Icon = "bi bi-file-earmark-bar-graph", Route = "/Reports", SortOrder = 10, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Users, Name = "Users", Icon = "bi bi-person-gear", Route = "/Users", SortOrder = 11, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.RolePermissions, Name = "Role Permissions", Icon = "bi bi-shield-lock", Route = "/RolePermissions", SortOrder = 12, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Forecasting, Name = "Forecasting", Icon = "bi bi-cpu", Route = "/Forecasting", SortOrder = 13, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Settings, Name = "Settings", Icon = "bi bi-sliders", Route = "/Settings", SortOrder = 14, CreatedBy = "seed" }
-            ]);
+            new() { Key = FormModules.PosBilling, Name = "POS Billing", Icon = "bi bi-cart3", Route = "/Pos", SortOrder = 1, CreatedBy = "seed" },
+            new() { Key = FormModules.Dashboard, Name = "Dashboard", Icon = "bi bi-grid", Route = "/Dashboard", SortOrder = 2, CreatedBy = "seed" },
+            new() { Key = FormModules.Products, Name = "Products", Icon = "bi bi-box", Route = "/Products", SortOrder = 3, CreatedBy = "seed" },
+            new() { Key = FormModules.Inventory, Name = "Inventory", Icon = "bi bi-stack", Route = "/Inventory", SortOrder = 4, CreatedBy = "seed" },
+            new() { Key = FormModules.Customers, Name = "Customers", Icon = "bi bi-people", Route = "/Customers", SortOrder = 5, CreatedBy = "seed" },
+            new() { Key = FormModules.Suppliers, Name = "Suppliers", Icon = "bi bi-truck", Route = "/Suppliers", SortOrder = 6, CreatedBy = "seed" },
+            new() { Key = FormModules.SalesHistory, Name = "Sales History", Icon = "bi bi-receipt-cutoff", Route = "/SalesHistory", SortOrder = 7, CreatedBy = "seed" }
+        };
+
+        var existingForms = await formRepository.GetAllAsync();
+        var desiredKeys = desiredForms.Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var existingForm in existingForms)
+        {
+            if (!desiredKeys.Contains(existingForm.Key) && existingForm.IsActive)
+            {
+                existingForm.IsActive = false;
+                existingForm.UpdatedAt = DateTime.UtcNow;
+                existingForm.UpdatedBy = "seed";
+                await formRepository.UpdateAsync(existingForm);
+            }
         }
 
-        if (await permissionRepository.CountAsync() == 0)
+        foreach (var desiredForm in desiredForms)
         {
-            var adminRole = roles.First(x => x.Name == "Admin");
-            var cashierRole = roles.First(x => x.Name == "Cashier");
-            var managerRole = roles.First(x => x.Name == "Manager");
-            var forms = await formRepository.GetAllAsync();
-            var permissions = new List<RoleFormPermission>();
-
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
+            var existingForm = existingForms.FirstOrDefault(x => x.Key.Equals(desiredForm.Key, StringComparison.OrdinalIgnoreCase));
+            if (existingForm is null)
             {
-                RoleId = adminRole.Id,
-                FormKey = form.Key,
-                CanAccess = true,
-                CreatedBy = "seed"
-            }));
+                await formRepository.AddAsync(desiredForm);
+                continue;
+            }
 
-            var cashierKeys = new[] { FormModules.PosBilling, FormModules.Customers, FormModules.SalesHistory };
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
+            existingForm.Name = desiredForm.Name;
+            existingForm.Icon = desiredForm.Icon;
+            existingForm.Route = desiredForm.Route;
+            existingForm.SortOrder = desiredForm.SortOrder;
+            existingForm.IsActive = true;
+            existingForm.UpdatedAt = DateTime.UtcNow;
+            existingForm.UpdatedBy = "seed";
+            await formRepository.UpdateAsync(existingForm);
+        }
+
+        var adminRole = roles.First(x => x.Name == "Admin");
+        var cashierRole = roles.First(x => x.Name == "Cashier");
+        var managerRole = roles.First(x => x.Name == "Manager");
+        var forms = (await formRepository.GetAllAsync(x => x.IsActive)).OrderBy(x => x.SortOrder).ToList();
+        var permissions = await permissionRepository.GetAllAsync();
+
+        var cashierKeys = new[] { FormModules.PosBilling, FormModules.Customers, FormModules.SalesHistory };
+        var managerKeys = new[] { FormModules.Dashboard, FormModules.Products, FormModules.Inventory, FormModules.Customers, FormModules.Suppliers, FormModules.SalesHistory };
+
+        var roleRules = new Dictionary<string, Func<string, bool>>
+        {
+            [adminRole.Id] = _ => true,
+            [cashierRole.Id] = key => cashierKeys.Contains(key),
+            [managerRole.Id] = key => managerKeys.Contains(key)
+        };
+
+        foreach (var roleRule in roleRules)
+        {
+            foreach (var form in forms)
             {
-                RoleId = cashierRole.Id,
-                FormKey = form.Key,
-                CanAccess = cashierKeys.Contains(form.Key),
-                CreatedBy = "seed"
-            }));
+                var permission = permissions.FirstOrDefault(x => x.RoleId == roleRule.Key && x.FormKey == form.Key);
+                if (permission is null)
+                {
+                    await permissionRepository.AddAsync(new RoleFormPermission
+                    {
+                        RoleId = roleRule.Key,
+                        FormKey = form.Key,
+                        CanAccess = roleRule.Value(form.Key),
+                        CreatedBy = "seed"
+                    });
+                    continue;
+                }
 
-            var managerKeys = new[] { FormModules.Dashboard, FormModules.Inventory, FormModules.Reports, FormModules.Forecasting };
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
-            {
-                RoleId = managerRole.Id,
-                FormKey = form.Key,
-                CanAccess = managerKeys.Contains(form.Key),
-                CreatedBy = "seed"
-            }));
-
-            await permissionRepository.AddRangeAsync(permissions);
+                permission.CanAccess = roleRule.Value(form.Key);
+                permission.IsActive = true;
+                permission.UpdatedAt = DateTime.UtcNow;
+                permission.UpdatedBy = "seed";
+                await permissionRepository.UpdateAsync(permission);
+            }
         }
     }
 
@@ -204,26 +220,6 @@ public class DataSeeder(
 
         if (await productRepository.CountAsync() > 0)
         {
-            var existingProducts = await productRepository.GetAllAsync(x => x.IsActive);
-            var usedCodes = existingProducts.Where(x => x.ForecastItemCode > 0).Select(x => x.ForecastItemCode).ToHashSet();
-            var nextForecastCode = 1;
-            foreach (var product in existingProducts.OrderBy(x => x.ProductName))
-            {
-                if (product.ForecastItemCode <= 0)
-                {
-                    while (usedCodes.Contains(nextForecastCode))
-                    {
-                        nextForecastCode++;
-                    }
-                    product.ForecastItemCode = nextForecastCode;
-                    usedCodes.Add(nextForecastCode);
-                }
-
-                product.SafetyStock ??= Math.Max(product.ReorderLevel, 5m);
-                product.SupplierLeadTimeDays ??= 3;
-                nextForecastCode = Math.Max(nextForecastCode, product.ForecastItemCode + 1);
-                await productRepository.UpdateAsync(product);
-            }
             return;
         }
 
@@ -272,9 +268,6 @@ public class DataSeeder(
                 SellingPrice = seed.Item4,
                 CurrentStock = seed.Item5,
                 ReorderLevel = seed.Item6,
-                ForecastItemCode = index + 1,
-                SafetyStock = Math.Max(seed.Item6, 5m),
-                SupplierLeadTimeDays = 2 + (index % 4),
                 Unit = "pcs",
                 ImageUrl = "/images/product-placeholder.svg",
                 CreatedBy = "seed"
@@ -291,27 +284,7 @@ public class DataSeeder(
         var customers = await customerRepository.GetAllAsync();
         var users = await userRepository.GetAllAsync();
         var cashier = users.FirstOrDefault(x => x.Username == "cashier") ?? users.First();
-        var purchaseCount = await purchaseRepository.CountAsync();
         var saleCount = await saleRepository.CountAsync();
-
-        if (purchaseCount == 0)
-        {
-            await purchaseRepository.AddAsync(new Purchase
-            {
-                GrnNumber = "GRN-SEED-001",
-                SupplierId = suppliers.First().Id,
-                SupplierName = suppliers.First().SupplierName,
-                GrnDate = DateTime.UtcNow.AddDays(-3),
-                TotalAmount = 8600,
-                ReceivedByName = "System Seeder",
-                CreatedBy = "seed",
-                Items =
-                [
-                    new PurchaseItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Quantity = 20, CostPrice = products[0].CostPrice, LineTotal = 20 * products[0].CostPrice },
-                    new PurchaseItem { ProductId = products[4].Id, ProductCode = products[4].ProductCode, ProductName = products[4].ProductName, Quantity = 15, CostPrice = products[4].CostPrice, LineTotal = 15 * products[4].CostPrice }
-                ]
-            });
-        }
 
         if (saleCount >= 60)
         {
@@ -327,7 +300,7 @@ public class DataSeeder(
         {
             var saleDate = historyStart.AddDays(dayOffset).AddHours(9 + (dayOffset % 8));
             var pickedProducts = products
-                .OrderBy(product => (product.ForecastItemCode + dayOffset) % 9)
+                .OrderBy(product => (product.ProductCode.GetHashCode() + dayOffset) % 9)
                 .Take(6)
                 .ToList();
 
@@ -335,7 +308,7 @@ public class DataSeeder(
             decimal subtotal = 0;
             foreach (var product in pickedProducts)
             {
-                var seasonalBase = 1 + (product.ForecastItemCode % 4);
+                var seasonalBase = 1 + (Math.Abs(product.ProductCode.GetHashCode()) % 4);
                 var quantity = seasonalBase + (dayOffset % 5);
                 if (product.CategoryName == "Beverages" || product.CategoryName == "Snacks")
                 {
@@ -390,13 +363,9 @@ public class DataSeeder(
         {
             new() { Key = "ShopName", Value = "Modern POS Research Lab", Description = "Brand name shown in the header and invoice", CreatedBy = "seed" },
             new() { Key = "DefaultTaxRate", Value = "0", Description = "Default tax percentage placeholder for later use", CreatedBy = "seed" },
-            new() { Key = AppSettingKeys.ForecastingProvider, Value = "PythonFastApiXGBoost", Description = "Configured forecasting provider integration point", CreatedBy = "seed" },
             new() { Key = AppSettingKeys.LoyaltyEarnRate, Value = "100", Description = "Award 1 loyalty point for every configured currency amount spent", CreatedBy = "seed" },
             new() { Key = AppSettingKeys.LoyaltyRedeemValue, Value = "1", Description = "Currency value of a single loyalty point during checkout", CreatedBy = "seed" },
-            new() { Key = AppSettingKeys.LoyaltyMinimumRedeemPoints, Value = "1", Description = "Minimum loyalty points that can be redeemed in one transaction", CreatedBy = "seed" },
-            new() { Key = AppSettingKeys.ForecastLastAutoGeneratedAtUtc, Value = string.Empty, Description = "Last successful automatic forecast run timestamp (UTC)", CreatedBy = "seed" },
-            new() { Key = AppSettingKeys.ForecastLastAutoGeneratedDateLocal, Value = string.Empty, Description = "Last successful automatic forecast local date marker", CreatedBy = "seed" },
-            new() { Key = AppSettingKeys.ForecastLastManualGeneratedAtUtc, Value = string.Empty, Description = "Last successful manual forecast run timestamp (UTC)", CreatedBy = "seed" }
+            new() { Key = AppSettingKeys.LoyaltyMinimumRedeemPoints, Value = "1", Description = "Minimum loyalty points that can be redeemed in one transaction", CreatedBy = "seed" }
         };
 
         var missingSettings = defaults
