@@ -14,9 +14,15 @@ public class PosPageViewModel
 
     public List<PosProductCardViewModel> Products { get; set; } = [];
 
-    public List<LookupOptionViewModel> Customers { get; set; } = [];
+    public List<PosCustomerOptionViewModel> Customers { get; set; } = [];
 
-    public List<string> PaymentMethods { get; set; } = Enum.GetNames<PaymentMethod>().ToList();
+    public List<PosPaymentMethodOptionViewModel> PaymentMethods { get; set; } = [];
+
+    public decimal LoyaltyEarnRateAmount { get; set; } = 100;
+
+    public decimal LoyaltyRedeemValue { get; set; } = 1;
+
+    public decimal MinimumRedeemPoints { get; set; } = 1;
 }
 
 public class PosProductCardViewModel
@@ -60,11 +66,60 @@ public class InvoiceViewModel
 
     public decimal GrandTotal { get; set; }
 
+    public decimal LoyaltyPointsRedeemed { get; set; }
+
+    public decimal LoyaltyAmountRedeemed { get; set; }
+
+    public decimal LoyaltyPointsEarned { get; set; }
+
+    public decimal NetPayable { get; set; }
+
     public decimal AmountReceived { get; set; }
+
+    public decimal CashPaidAmount { get; set; }
+
+    public decimal CardPaidAmount { get; set; }
+
+    public decimal FundTransferAmount { get; set; }
+
+    public string CardReference { get; set; } = string.Empty;
+
+    public string TransferReferenceNo { get; set; } = string.Empty;
+
+    public string TransferProvider { get; set; } = string.Empty;
 
     public decimal BalanceReturn { get; set; }
 
     public List<InvoiceItemViewModel> Items { get; set; } = [];
+}
+
+public class PosCustomerOptionViewModel
+{
+    public string Id { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string CustomerCode { get; set; } = string.Empty;
+
+    public decimal LoyaltyPoints { get; set; }
+
+    public bool IsWalkIn { get; set; }
+}
+
+public class PosPaymentMethodOptionViewModel
+{
+    public string Value { get; set; } = string.Empty;
+
+    public string Label { get; set; } = string.Empty;
+}
+
+public class LoyaltyPolicyViewModel
+{
+    public decimal EarnRateAmount { get; set; } = 100;
+
+    public decimal RedeemValue { get; set; } = 1;
+
+    public decimal MinimumRedeemPoints { get; set; } = 1;
 }
 
 public class InvoiceItemViewModel

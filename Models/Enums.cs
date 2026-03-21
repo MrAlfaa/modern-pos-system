@@ -4,7 +4,8 @@ public enum PaymentMethod
 {
     Cash = 1,
     Card = 2,
-    Mixed = 3
+    Split = 3,
+    FundTransfer = 4
 }
 
 public enum StockMovementType
@@ -26,4 +27,11 @@ public enum RiskLevel
     Low = 1,
     Medium = 2,
     High = 3
+}
+
+public enum ReorderStatus
+{
+    Healthy = 1,
+    ReorderNow = 2,
+    Critical = 3
 }

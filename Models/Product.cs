@@ -29,6 +29,12 @@ public class Product : BaseEntity
 
     public decimal ReorderLevel { get; set; }
 
+    public int ForecastItemCode { get; set; }
+
+    public decimal? SafetyStock { get; set; }
+
+    public int? SupplierLeadTimeDays { get; set; }
+
     public string Unit { get; set; } = "pcs";
 
     public string ImageUrl { get; set; } = string.Empty;

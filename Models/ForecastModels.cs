@@ -1,47 +1,66 @@
 namespace ModernPosSystem.Models;
 
 [BsonCollection("Forecasts")]
-public class ProductForecast : BaseEntity
+public class ForecastDocument : BaseEntity
 {
+    public string StoreId { get; set; } = string.Empty;
+
+    public int ForecastStoreCode { get; set; }
+
     public string ProductId { get; set; } = string.Empty;
+
+    public int ForecastItemCode { get; set; }
 
     public string ProductName { get; set; } = string.Empty;
 
     public string ProductCode { get; set; } = string.Empty;
 
-    public DateTime ForecastDate { get; set; } = DateTime.UtcNow.Date;
+    public string CategoryId { get; set; } = string.Empty;
 
-    public decimal PredictedQuantity { get; set; }
+    public string CategoryName { get; set; } = string.Empty;
 
-    public ForecastPeriod ForecastPeriod { get; set; }
+    public DateTime ForecastGeneratedAt { get; set; } = DateTime.UtcNow;
 
-    public string ModelName { get; set; } = string.Empty;
+    public DateTime ForecastStartDate { get; set; } = DateTime.UtcNow.Date;
 
-    public decimal ReorderSuggestedQty { get; set; }
+    public string GeneratedSource { get; set; } = "Manual";
 
-    public RiskLevel RiskLevel { get; set; }
-}
+    public decimal PredictedNextDaySales { get; set; }
 
-public class ForecastSummary
-{
-    public decimal TotalPredictedNextDaySales { get; set; }
+    public decimal PredictedNext7DaysTotal { get; set; }
 
-    public decimal TotalPredictedNextWeekSales { get; set; }
-
-    public int LowDemandProducts { get; set; }
-
-    public int ReorderSuggestions { get; set; }
-}
-
-public class ReorderSuggestion
-{
-    public string ProductId { get; set; } = string.Empty;
-
-    public string ProductName { get; set; } = string.Empty;
+    public List<ForecastDailyItem> DailyForecasts { get; set; } = [];
 
     public decimal CurrentStock { get; set; }
 
-    public decimal SuggestedQuantity { get; set; }
+    public decimal SafetyStock { get; set; }
 
-    public RiskLevel RiskLevel { get; set; }
+    public decimal ReorderSuggestedQuantity { get; set; }
+
+    public ReorderStatus ReorderStatus { get; set; } = ReorderStatus.Healthy;
+
+    public bool IsSlowMoving { get; set; }
+
+    public decimal AverageRecentDailySales { get; set; }
+
+    public string ForecastModelName { get; set; } = string.Empty;
+
+    public string ForecastVersion { get; set; } = string.Empty;
+
+    public string ConfidenceLabel { get; set; } = "Low";
+
+    public int InputHistoryDays { get; set; }
+
+    public List<string> Warnings { get; set; } = [];
+
+    public string SlowMovingExplanation { get; set; } = string.Empty;
+
+    public string ReorderExplanation { get; set; } = string.Empty;
+}
+
+public class ForecastDailyItem
+{
+    public DateTime Date { get; set; }
+
+    public decimal PredictedQuantity { get; set; }
 }

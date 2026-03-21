@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Http;
 
 namespace ModernPosSystem.ViewModels;
 
@@ -38,11 +39,26 @@ public class ProductFormViewModel
     [Range(0, 9999999)]
     public decimal ReorderLevel { get; set; }
 
+    [Display(Name = "Forecast Item Code")]
+    [Range(1, int.MaxValue, ErrorMessage = "Forecast item code must be greater than zero.")]
+    public int ForecastItemCode { get; set; }
+
+    [Display(Name = "Safety Stock")]
+    [Range(0, 9999999)]
+    public decimal? SafetyStock { get; set; }
+
+    [Display(Name = "Supplier Lead Time (Days)")]
+    [Range(0, 365)]
+    public int? SupplierLeadTimeDays { get; set; }
+
     [Required]
     public string Unit { get; set; } = "pcs";
 
     [Display(Name = "Image URL")]
     public string ImageUrl { get; set; } = string.Empty;
+
+    [Display(Name = "Upload Product Image")]
+    public IFormFile? ImageFile { get; set; }
 
     public bool IsActive { get; set; } = true;
 
@@ -70,6 +86,8 @@ public class ProductListItemViewModel
     public decimal CurrentStock { get; set; }
 
     public decimal ReorderLevel { get; set; }
+
+    public int ForecastItemCode { get; set; }
 
     public bool IsActive { get; set; }
 

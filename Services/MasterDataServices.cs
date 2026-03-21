@@ -9,7 +9,8 @@ namespace ModernPosSystem.Services;
 public class ProductService(
     IRepository<Product> productRepository,
     IRepository<Category> categoryRepository,
-    IRepository<Supplier> supplierRepository) : IProductService
+    IRepository<Supplier> supplierRepository,
+    IImageStorageService imageStorageService) : IProductService
 {
     public async Task<List<ProductListItemViewModel>> GetListAsync(string? searchTerm = null, string? categoryId = null)
     {
@@ -28,24 +29,24 @@ public class ProductService(
 
     public async Task<ProductFormViewModel> GetFormAsync(string? id = null)
     {
-        var categories = await categoryRepository.GetAllAsync(x => x.IsActive);
-        var suppliers = await supplierRepository.GetAllAsync(x => x.IsActive);
+        var products = await productRepository.GetAllAsync(x => x.IsActive);
         var model = new ProductFormViewModel
         {
             ProductId = $"PRD-{DateTime.UtcNow:yyyyMMddHHmmss}",
-            Categories = categories.Select(x => new LookupOptionViewModel { Id = x.Id, Name = x.CategoryName }).ToList(),
-            Suppliers = suppliers.Select(x => new LookupOptionViewModel { Id = x.Id, Name = x.SupplierName }).ToList()
+            ForecastItemCode = products.Count == 0 ? 1 : products.Max(x => x.ForecastItemCode) + 1,
+            SafetyStock = 5,
+            SupplierLeadTimeDays = 3
         };
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            return model;
+            return await PrepareFormAsync(model);
         }
 
         var product = await productRepository.GetByIdAsync(id);
         if (product is null)
         {
-            return model;
+            return await PrepareFormAsync(model);
         }
 
         model.Id = product.Id;
@@ -60,9 +61,23 @@ public class ProductService(
         model.SellingPrice = product.SellingPrice;
         model.CurrentStock = product.CurrentStock;
         model.ReorderLevel = product.ReorderLevel;
+        model.ForecastItemCode = product.ForecastItemCode;
+        model.SafetyStock = product.SafetyStock;
+        model.SupplierLeadTimeDays = product.SupplierLeadTimeDays;
         model.Unit = product.Unit;
         model.ImageUrl = product.ImageUrl;
         model.IsActive = product.IsActive;
+        return await PrepareFormAsync(model);
+    }
+
+    public async Task<ProductFormViewModel> PrepareFormAsync(ProductFormViewModel model)
+    {
+        model.Categories = (await categoryRepository.GetAllAsync(x => x.IsActive))
+            .Select(x => new LookupOptionViewModel { Id = x.Id, Name = x.CategoryName })
+            .ToList();
+        model.Suppliers = (await supplierRepository.GetAllAsync(x => x.IsActive))
+            .Select(x => new LookupOptionViewModel { Id = x.Id, Name = x.SupplierName })
+            .ToList();
         return model;
     }
 
@@ -84,6 +99,18 @@ public class ProductService(
             return ServiceResult.Failure("Product code or barcode already exists.");
         }
 
+        var imageUrl = model.ImageUrl?.Trim() ?? string.Empty;
+        if (model.ImageFile is not null && model.ImageFile.Length > 0)
+        {
+            var uploadResult = await imageStorageService.UploadProductImageAsync(model.ImageFile);
+            if (!uploadResult.Succeeded || string.IsNullOrWhiteSpace(uploadResult.Data))
+            {
+                return ServiceResult.Failure(uploadResult.Message);
+            }
+
+            imageUrl = uploadResult.Data;
+        }
+
         if (string.IsNullOrWhiteSpace(model.Id))
         {
             await productRepository.AddAsync(new Product
@@ -101,8 +128,11 @@ public class ProductService(
                 SellingPrice = model.SellingPrice,
                 CurrentStock = model.CurrentStock,
                 ReorderLevel = model.ReorderLevel,
+                ForecastItemCode = model.ForecastItemCode,
+                SafetyStock = model.SafetyStock,
+                SupplierLeadTimeDays = model.SupplierLeadTimeDays,
                 Unit = model.Unit,
-                ImageUrl = model.ImageUrl,
+                ImageUrl = imageUrl,
                 IsActive = model.IsActive,
                 CreatedBy = userName
             });
@@ -129,8 +159,11 @@ public class ProductService(
         existing.SellingPrice = model.SellingPrice;
         existing.CurrentStock = model.CurrentStock;
         existing.ReorderLevel = model.ReorderLevel;
+        existing.ForecastItemCode = model.ForecastItemCode;
+        existing.SafetyStock = model.SafetyStock;
+        existing.SupplierLeadTimeDays = model.SupplierLeadTimeDays;
         existing.Unit = model.Unit;
-        existing.ImageUrl = model.ImageUrl;
+        existing.ImageUrl = imageUrl;
         existing.IsActive = model.IsActive;
         existing.UpdatedAt = DateTime.UtcNow;
         existing.UpdatedBy = userName;
@@ -189,6 +222,7 @@ public class ProductService(
         SellingPrice = product.SellingPrice,
         CurrentStock = product.CurrentStock,
         ReorderLevel = product.ReorderLevel,
+        ForecastItemCode = product.ForecastItemCode,
         IsActive = product.IsActive,
         StockStatus = product.CurrentStock <= 0 ? "Out of Stock" : product.CurrentStock <= product.ReorderLevel ? "Low Stock" : "In Stock",
         ImageUrl = string.IsNullOrWhiteSpace(product.ImageUrl) ? "/images/product-placeholder.svg" : product.ImageUrl
@@ -384,6 +418,21 @@ public class CustomerService(
         .Select(x => new LookupOptionViewModel { Id = x.Id, Name = $"{x.FullName} ({x.CustomerCode})" })
         .ToList();
 
+    public async Task<List<PosCustomerOptionViewModel>> GetPosLookupAsync() =>
+        (await customerRepository.GetAllAsync(x => x.IsActive))
+        .OrderBy(x => x.FullName)
+        .Select(x => new PosCustomerOptionViewModel
+        {
+            Id = x.Id,
+            Name = x.FullName,
+            CustomerCode = x.CustomerCode,
+            LoyaltyPoints = x.LoyaltyPoints,
+            IsWalkIn = x.CustomerCode == "WALKIN"
+        })
+        .ToList();
+
+    public Task<Customer?> GetByIdAsync(string id) => customerRepository.GetByIdAsync(id);
+
     public async Task<string> GetWalkInCustomerIdAsync() =>
         (await customerRepository.GetFirstOrDefaultAsync(x => x.CustomerCode == "WALKIN" && x.IsActive))?.Id ?? string.Empty;
 
@@ -397,8 +446,13 @@ public class CustomerService(
             SaleDate = x.SaleDate,
             CustomerName = x.CustomerName,
             CashierName = x.CashierName,
-            PaymentMethod = x.PaymentMethod.ToString(),
-            GrandTotal = x.GrandTotal
+            PaymentMethod = x.PaymentMethod switch
+            {
+                PaymentMethod.FundTransfer => "Fund Transfer",
+                PaymentMethod.Split => "Split Payment",
+                _ => x.PaymentMethod.ToString()
+            },
+            GrandTotal = x.NetPayable > 0 ? x.NetPayable : x.GrandTotal
         })
         .ToList();
 }

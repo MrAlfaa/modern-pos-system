@@ -29,6 +29,7 @@ public interface IProductService
 {
     Task<List<ProductListItemViewModel>> GetListAsync(string? searchTerm = null, string? categoryId = null);
     Task<ProductFormViewModel> GetFormAsync(string? id = null);
+    Task<ProductFormViewModel> PrepareFormAsync(ProductFormViewModel model);
     Task<ServiceResult> SaveAsync(ProductFormViewModel model, string userName);
     Task<ServiceResult> DeleteAsync(string id, string userName);
     Task<List<LookupOptionViewModel>> GetLookupAsync();
@@ -52,6 +53,8 @@ public interface ICustomerService
     Task<ServiceResult> SaveAsync(CustomerFormViewModel model, string userName);
     Task<ServiceResult> DeleteAsync(string id, string userName);
     Task<List<LookupOptionViewModel>> GetLookupAsync();
+    Task<List<PosCustomerOptionViewModel>> GetPosLookupAsync();
+    Task<Customer?> GetByIdAsync(string id);
     Task<string> GetWalkInCustomerIdAsync();
     Task<List<SalesHistoryItemViewModel>> GetPurchaseHistoryAsync(string customerId);
 }
@@ -105,6 +108,11 @@ public interface IPosService
     Task<ServiceResult<string>> CompleteCheckoutAsync(CheckoutRequestDto model, ICurrentUserContext currentUser);
 }
 
+public interface ILoyaltyPolicyService
+{
+    Task<LoyaltyPolicyViewModel> GetPolicyAsync();
+}
+
 public interface IDashboardService
 {
     Task<DashboardViewModel> GetDashboardAsync();
@@ -119,7 +127,29 @@ public interface IReportService
 
 public interface IForecastProviderService
 {
-    Task<ForecastingPageViewModel> GetForecastingAsync();
+    Task<ForecastingPageViewModel> GetForecastingAsync(ForecastQueryDto filter);
+    Task<ForecastDetailViewModel?> GetForecastDetailsAsync(string id);
+}
+
+public interface IForecastApiClient
+{
+    Task<ServiceResult<ForecastApiHealthDto>> GetHealthAsync();
+    Task<ServiceResult<NextDayPredictionResponseDto>> PredictNextDayAsync(NextDayPredictionRequestDto request);
+    Task<ServiceResult<Next7DaysPredictionResponseDto>> PredictNext7DaysAsync(Next7DaysPredictionRequestDto request);
+    Task<ServiceResult<BulkPredictionResponseDto>> PredictBulkAsync(BulkPredictionRequestDto request);
+}
+
+public interface ISalesHistoryAggregationService
+{
+    Task<List<DailySalesHistoryDto>> GetDailySalesHistoryAsync(string storeId, string productId, int lookbackDays, DateTime forecastDate);
+    Task<Dictionary<string, List<DailySalesHistoryDto>>> GetDailySalesHistoriesForActiveProductsAsync(string storeId, int lookbackDays, DateTime forecastDate);
+}
+
+public interface IForecastGenerationService
+{
+    Task<ServiceResult<ForecastGenerationSummaryDto>> GenerateForecastForProductAsync(ForecastGenerationRequestDto request, string userName);
+    Task<ServiceResult<ForecastGenerationSummaryDto>> GenerateForecastForStoreAsync(ForecastGenerationRequestDto request, string userName);
+    Task<ServiceResult<ForecastGenerationSummaryDto>> GenerateForecastForAllActiveProductsAsync(ForecastGenerationRequestDto request, string userName);
 }
 
 public interface ISettingsService
@@ -130,4 +160,9 @@ public interface ISettingsService
 public interface IDataSeeder
 {
     Task SeedAsync();
+}
+
+public interface IImageStorageService
+{
+    Task<ServiceResult<string>> UploadProductImageAsync(IFormFile file, CancellationToken cancellationToken = default);
 }

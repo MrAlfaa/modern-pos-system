@@ -27,7 +27,27 @@ public class Sale : BaseEntity
 
     public decimal GrandTotal { get; set; }
 
+    public decimal LoyaltyPointsRedeemed { get; set; }
+
+    public decimal LoyaltyAmountRedeemed { get; set; }
+
+    public decimal LoyaltyPointsEarned { get; set; }
+
+    public decimal NetPayable { get; set; }
+
     public decimal AmountReceived { get; set; }
+
+    public decimal CashPaidAmount { get; set; }
+
+    public decimal CardPaidAmount { get; set; }
+
+    public decimal FundTransferAmount { get; set; }
+
+    public string CardReference { get; set; } = string.Empty;
+
+    public string TransferReferenceNo { get; set; } = string.Empty;
+
+    public string TransferProvider { get; set; } = string.Empty;
 
     public decimal BalanceReturn { get; set; }
 

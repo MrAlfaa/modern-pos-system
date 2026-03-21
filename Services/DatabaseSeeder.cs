@@ -17,7 +17,6 @@ public class DataSeeder(
     IRepository<Product> productRepository,
     IRepository<Purchase> purchaseRepository,
     IRepository<Sale> saleRepository,
-    IRepository<ProductForecast> forecastRepository,
     IRepository<AppSetting> settingRepository,
     IMongoDbContext mongoDbContext,
     IPasswordHasher<SystemUser> passwordHasher) : IDataSeeder
@@ -28,7 +27,6 @@ public class DataSeeder(
         await SeedRolesFormsAndPermissionsAsync();
         await SeedUsersAsync();
         await SeedMasterDataAsync();
-        await SeedForecastsAsync();
         await SeedTransactionsAsync();
         await SeedSettingsAsync();
     }
@@ -44,7 +42,8 @@ public class DataSeeder(
         await mongoDbContext.GetCollection<Product>().Indexes.CreateManyAsync(
         [
             new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.ProductCode), new CreateIndexOptions { Unique = true }),
-            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.Barcode), new CreateIndexOptions { Unique = true })
+            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.Barcode), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<Product>(Builders<Product>.IndexKeys.Ascending(x => x.ForecastItemCode))
         ]);
 
         await mongoDbContext.GetCollection<Customer>().Indexes.CreateOneAsync(
@@ -61,6 +60,15 @@ public class DataSeeder(
 
         await mongoDbContext.GetCollection<Purchase>().Indexes.CreateOneAsync(
             new CreateIndexModel<Purchase>(Builders<Purchase>.IndexKeys.Ascending(x => x.GrnDate)));
+
+        await mongoDbContext.GetCollection<ForecastDocument>().Indexes.CreateManyAsync(
+        [
+            new CreateIndexModel<ForecastDocument>(Builders<ForecastDocument>.IndexKeys
+                .Ascending(x => x.StoreId)
+                .Ascending(x => x.ProductId)
+                .Ascending(x => x.ForecastStartDate)),
+            new CreateIndexModel<ForecastDocument>(Builders<ForecastDocument>.IndexKeys.Ascending(x => x.ForecastGeneratedAt))
+        ]);
     }
 
     private async Task SeedRolesFormsAndPermissionsAsync()
@@ -196,6 +204,26 @@ public class DataSeeder(
 
         if (await productRepository.CountAsync() > 0)
         {
+            var existingProducts = await productRepository.GetAllAsync(x => x.IsActive);
+            var usedCodes = existingProducts.Where(x => x.ForecastItemCode > 0).Select(x => x.ForecastItemCode).ToHashSet();
+            var nextForecastCode = 1;
+            foreach (var product in existingProducts.OrderBy(x => x.ProductName))
+            {
+                if (product.ForecastItemCode <= 0)
+                {
+                    while (usedCodes.Contains(nextForecastCode))
+                    {
+                        nextForecastCode++;
+                    }
+                    product.ForecastItemCode = nextForecastCode;
+                    usedCodes.Add(nextForecastCode);
+                }
+
+                product.SafetyStock ??= Math.Max(product.ReorderLevel, 5m);
+                product.SupplierLeadTimeDays ??= 3;
+                nextForecastCode = Math.Max(nextForecastCode, product.ForecastItemCode + 1);
+                await productRepository.UpdateAsync(product);
+            }
             return;
         }
 
@@ -244,6 +272,9 @@ public class DataSeeder(
                 SellingPrice = seed.Item4,
                 CurrentStock = seed.Item5,
                 ReorderLevel = seed.Item6,
+                ForecastItemCode = index + 1,
+                SafetyStock = Math.Max(seed.Item6, 5m),
+                SupplierLeadTimeDays = 2 + (index % 4),
                 Unit = "pcs",
                 ImageUrl = "/images/product-placeholder.svg",
                 CreatedBy = "seed"
@@ -253,114 +284,129 @@ public class DataSeeder(
         await productRepository.AddRangeAsync(products);
     }
 
-    private async Task SeedForecastsAsync()
-    {
-        if (await forecastRepository.CountAsync() > 0)
-        {
-            return;
-        }
-
-        var products = (await productRepository.GetAllAsync()).Take(10).ToList();
-        var forecasts = new List<ProductForecast>();
-
-        foreach (var product in products)
-        {
-            forecasts.Add(new ProductForecast
-            {
-                ProductId = product.Id,
-                ProductName = product.ProductName,
-                ProductCode = product.ProductCode,
-                ForecastDate = DateTime.UtcNow.Date.AddDays(1),
-                PredictedQuantity = Random.Shared.Next(4, 18),
-                ForecastPeriod = ForecastPeriod.NextDay,
-                ModelName = "Research Demo Forecast v1",
-                ReorderSuggestedQty = product.CurrentStock <= product.ReorderLevel ? Random.Shared.Next(8, 20) : 0,
-                RiskLevel = product.CurrentStock <= product.ReorderLevel ? RiskLevel.High : RiskLevel.Medium,
-                CreatedBy = "seed"
-            });
-
-            forecasts.Add(new ProductForecast
-            {
-                ProductId = product.Id,
-                ProductName = product.ProductName,
-                ProductCode = product.ProductCode,
-                ForecastDate = DateTime.UtcNow.Date.AddDays(7),
-                PredictedQuantity = Random.Shared.Next(18, 65),
-                ForecastPeriod = ForecastPeriod.NextWeek,
-                ModelName = "Research Demo Forecast v1",
-                ReorderSuggestedQty = product.CurrentStock <= product.ReorderLevel ? Random.Shared.Next(12, 30) : 0,
-                RiskLevel = product.CurrentStock <= product.ReorderLevel ? RiskLevel.High : RiskLevel.Low,
-                CreatedBy = "seed"
-            });
-        }
-
-        await forecastRepository.AddRangeAsync(forecasts);
-    }
-
     private async Task SeedTransactionsAsync()
     {
-        if (await purchaseRepository.CountAsync() > 0 || await saleRepository.CountAsync() > 0)
-        {
-            return;
-        }
-
         var products = await productRepository.GetAllAsync();
         var suppliers = await supplierRepository.GetAllAsync();
         var customers = await customerRepository.GetAllAsync();
+        var users = await userRepository.GetAllAsync();
+        var cashier = users.FirstOrDefault(x => x.Username == "cashier") ?? users.First();
+        var purchaseCount = await purchaseRepository.CountAsync();
+        var saleCount = await saleRepository.CountAsync();
 
-        await purchaseRepository.AddAsync(new Purchase
+        if (purchaseCount == 0)
         {
-            GrnNumber = "GRN-SEED-001",
-            SupplierId = suppliers.First().Id,
-            SupplierName = suppliers.First().SupplierName,
-            GrnDate = DateTime.UtcNow.AddDays(-3),
-            TotalAmount = 8600,
-            ReceivedByName = "System Seeder",
-            CreatedBy = "seed",
-            Items =
-            [
-                new PurchaseItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Quantity = 20, CostPrice = products[0].CostPrice, LineTotal = 20 * products[0].CostPrice },
-                new PurchaseItem { ProductId = products[4].Id, ProductCode = products[4].ProductCode, ProductName = products[4].ProductName, Quantity = 15, CostPrice = products[4].CostPrice, LineTotal = 15 * products[4].CostPrice }
-            ]
-        });
+            await purchaseRepository.AddAsync(new Purchase
+            {
+                GrnNumber = "GRN-SEED-001",
+                SupplierId = suppliers.First().Id,
+                SupplierName = suppliers.First().SupplierName,
+                GrnDate = DateTime.UtcNow.AddDays(-3),
+                TotalAmount = 8600,
+                ReceivedByName = "System Seeder",
+                CreatedBy = "seed",
+                Items =
+                [
+                    new PurchaseItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Quantity = 20, CostPrice = products[0].CostPrice, LineTotal = 20 * products[0].CostPrice },
+                    new PurchaseItem { ProductId = products[4].Id, ProductCode = products[4].ProductCode, ProductName = products[4].ProductName, Quantity = 15, CostPrice = products[4].CostPrice, LineTotal = 15 * products[4].CostPrice }
+                ]
+            });
+        }
 
-        await saleRepository.AddAsync(new Sale
+        if (saleCount >= 60)
         {
-            InvoiceNo = "INV-SEED-001",
-            SaleDate = DateTime.UtcNow.AddDays(-1),
-            CustomerId = customers.First().Id,
-            CustomerName = customers.First().FullName,
-            IsWalkInCustomer = true,
-            CashierName = "Cashier User",
-            PaymentMethod = PaymentMethod.Cash,
-            Subtotal = 1350,
-            DiscountTotal = 50,
-            TaxAmount = 0,
-            GrandTotal = 1300,
-            AmountReceived = 1500,
-            BalanceReturn = 200,
-            CreatedBy = "seed",
-            Items =
-            [
-                new SaleItem { ProductId = products[0].Id, ProductCode = products[0].ProductCode, ProductName = products[0].ProductName, Barcode = products[0].Barcode, Quantity = 3, UnitPrice = products[0].SellingPrice, DiscountAmount = 0, LineTotal = 3 * products[0].SellingPrice },
-                new SaleItem { ProductId = products[5].Id, ProductCode = products[5].ProductCode, ProductName = products[5].ProductName, Barcode = products[5].Barcode, Quantity = 2, UnitPrice = products[5].SellingPrice, DiscountAmount = 50, LineTotal = (2 * products[5].SellingPrice) - 50 }
-            ]
-        });
+            return;
+        }
+
+        var seededSales = new List<Sale>();
+        var seededRandom = new Random(42);
+        var walkInCustomer = customers.First(x => x.CustomerCode == "WALKIN");
+        var historyStart = DateTime.UtcNow.Date.AddDays(-(90 - (int)saleCount));
+
+        for (var dayOffset = 0; dayOffset < (90 - saleCount); dayOffset++)
+        {
+            var saleDate = historyStart.AddDays(dayOffset).AddHours(9 + (dayOffset % 8));
+            var pickedProducts = products
+                .OrderBy(product => (product.ForecastItemCode + dayOffset) % 9)
+                .Take(6)
+                .ToList();
+
+            var items = new List<SaleItem>();
+            decimal subtotal = 0;
+            foreach (var product in pickedProducts)
+            {
+                var seasonalBase = 1 + (product.ForecastItemCode % 4);
+                var quantity = seasonalBase + (dayOffset % 5);
+                if (product.CategoryName == "Beverages" || product.CategoryName == "Snacks")
+                {
+                    quantity += dayOffset % 3;
+                }
+
+                var lineTotal = quantity * product.SellingPrice;
+                subtotal += lineTotal;
+                items.Add(new SaleItem
+                {
+                    ProductId = product.Id,
+                    ProductCode = product.ProductCode,
+                    ProductName = product.ProductName,
+                    Barcode = product.Barcode,
+                    Quantity = quantity,
+                    UnitPrice = product.SellingPrice,
+                    DiscountAmount = 0,
+                    LineTotal = lineTotal
+                });
+            }
+
+            var discount = dayOffset % 6 == 0 ? Math.Round(subtotal * 0.03m, 2) : 0;
+            var grandTotal = subtotal - discount;
+            seededSales.Add(new Sale
+            {
+                InvoiceNo = $"INV-SEED-{saleCount + dayOffset + 1:0000}",
+                SaleDate = saleDate,
+                CustomerId = walkInCustomer.Id,
+                CustomerName = walkInCustomer.FullName,
+                IsWalkInCustomer = true,
+                CashierUserId = cashier.Id,
+                CashierName = cashier.FullName,
+                PaymentMethod = dayOffset % 4 == 0 ? PaymentMethod.Card : PaymentMethod.Cash,
+                Subtotal = subtotal,
+                DiscountTotal = discount,
+                TaxAmount = 0,
+                GrandTotal = grandTotal,
+                AmountReceived = grandTotal + seededRandom.Next(0, 100),
+                BalanceReturn = seededRandom.Next(0, 50),
+                CreatedBy = "seed",
+                Items = items
+            });
+        }
+
+        await saleRepository.AddRangeAsync(seededSales);
     }
 
     private async Task SeedSettingsAsync()
     {
-        if (await settingRepository.CountAsync() > 0)
+        var existingSettings = await settingRepository.GetAllAsync();
+        var defaults = new List<AppSetting>
         {
-            return;
-        }
+            new() { Key = "ShopName", Value = "Modern POS Research Lab", Description = "Brand name shown in the header and invoice", CreatedBy = "seed" },
+            new() { Key = "DefaultTaxRate", Value = "0", Description = "Default tax percentage placeholder for later use", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.ForecastingProvider, Value = "PythonFastApiXGBoost", Description = "Configured forecasting provider integration point", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.LoyaltyEarnRate, Value = "100", Description = "Award 1 loyalty point for every configured currency amount spent", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.LoyaltyRedeemValue, Value = "1", Description = "Currency value of a single loyalty point during checkout", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.LoyaltyMinimumRedeemPoints, Value = "1", Description = "Minimum loyalty points that can be redeemed in one transaction", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.ForecastLastAutoGeneratedAtUtc, Value = string.Empty, Description = "Last successful automatic forecast run timestamp (UTC)", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.ForecastLastAutoGeneratedDateLocal, Value = string.Empty, Description = "Last successful automatic forecast local date marker", CreatedBy = "seed" },
+            new() { Key = AppSettingKeys.ForecastLastManualGeneratedAtUtc, Value = string.Empty, Description = "Last successful manual forecast run timestamp (UTC)", CreatedBy = "seed" }
+        };
 
-        await settingRepository.AddRangeAsync(
-        [
-            new AppSetting { Key = "ShopName", Value = "Modern POS Research Lab", Description = "Brand name shown in the header and invoice", CreatedBy = "seed" },
-            new AppSetting { Key = "DefaultTaxRate", Value = "0", Description = "Default tax percentage placeholder for later use", CreatedBy = "seed" },
-            new AppSetting { Key = "ForecastingProvider", Value = "MockForecastService", Description = "Future ML provider integration point", CreatedBy = "seed" }
-        ]);
+        var missingSettings = defaults
+            .Where(setting => existingSettings.All(existing => existing.Key != setting.Key))
+            .ToList();
+
+        if (missingSettings.Count > 0)
+        {
+            await settingRepository.AddRangeAsync(missingSettings);
+        }
     }
 
     private SystemUser CreateUser(string fullName, string username, string email, Role role, string password)

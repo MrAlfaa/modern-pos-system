@@ -284,57 +284,6 @@ public class ReportService(
     }
 }
 
-public class ForecastProviderService(
-    IRepository<ProductForecast> forecastRepository,
-    IRepository<Product> productRepository) : IForecastProviderService
-{
-    public async Task<ForecastingPageViewModel> GetForecastingAsync()
-    {
-        var forecasts = await forecastRepository.GetAllAsync(x => x.IsActive);
-        var products = await productRepository.GetAllAsync(x => x.IsActive);
-        var nextDay = forecasts.Where(x => x.ForecastPeriod == ForecastPeriod.NextDay).OrderByDescending(x => x.PredictedQuantity).Take(8).ToList();
-        var nextWeek = forecasts.Where(x => x.ForecastPeriod == ForecastPeriod.NextWeek).OrderByDescending(x => x.PredictedQuantity).Take(8).ToList();
-        var lowDemand = forecasts.OrderBy(x => x.PredictedQuantity).Take(6).ToList();
-        var reorder = forecasts.Where(x => x.ReorderSuggestedQty > 0).OrderByDescending(x => x.ReorderSuggestedQty).Take(6).ToList();
-
-        return new ForecastingPageViewModel
-        {
-            Cards =
-            [
-                new() { Title = "Next-Day Demand", Value = nextDay.Sum(x => x.PredictedQuantity).ToString("N0"), Subtitle = "Predicted units across key products", Icon = "bi bi-graph-up-arrow", AccentClass = "accent-blue" },
-                new() { Title = "Next-Week Demand", Value = nextWeek.Sum(x => x.PredictedQuantity).ToString("N0"), Subtitle = "7-day projection using mock model", Icon = "bi bi-bar-chart-line", AccentClass = "accent-violet" },
-                new() { Title = "Low Demand Items", Value = lowDemand.Count.ToString(), Subtitle = "Potential slow-moving products", Icon = "bi bi-graph-down-arrow", AccentClass = "accent-amber" },
-                new() { Title = "Reorder Suggestions", Value = reorder.Count.ToString(), Subtitle = "Planned stock-up recommendations", Icon = "bi bi-basket2", AccentClass = "accent-emerald" }
-            ],
-            NextDayForecasts = nextDay.Select(MapForecastRow).ToList(),
-            NextWeekForecasts = nextWeek.Select(MapForecastRow).ToList(),
-            LowDemandProducts = lowDemand.Select(MapForecastRow).ToList(),
-            ReorderSuggestions = reorder.Select(x =>
-            {
-                var product = products.FirstOrDefault(p => p.Id == x.ProductId);
-                return new ReorderSuggestionViewModel
-                {
-                    ProductName = x.ProductName,
-                    CurrentStock = product?.CurrentStock ?? 0,
-                    SuggestedQuantity = x.ReorderSuggestedQty,
-                    RiskLevel = x.RiskLevel.ToString()
-                };
-            }).ToList()
-        };
-    }
-
-    private static ForecastProductRowViewModel MapForecastRow(ProductForecast forecast) => new()
-    {
-        ProductName = forecast.ProductName,
-        ProductCode = forecast.ProductCode,
-        ForecastDate = forecast.ForecastDate,
-        PredictedQuantity = forecast.PredictedQuantity,
-        ForecastPeriod = forecast.ForecastPeriod.ToString(),
-        ModelName = forecast.ModelName,
-        RiskLevel = forecast.RiskLevel.ToString()
-    };
-}
-
 public class SettingsService(IRepository<AppSetting> settingRepository) : ISettingsService
 {
     public async Task<List<AppSetting>> GetSettingsAsync() =>

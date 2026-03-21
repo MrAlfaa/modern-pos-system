@@ -165,8 +165,8 @@ public class SalesService(IRepository<Sale> saleRepository) : ISalesService
                 SaleDate = x.SaleDate,
                 CustomerName = x.CustomerName,
                 CashierName = x.CashierName,
-                PaymentMethod = x.PaymentMethod.ToString(),
-                GrandTotal = x.GrandTotal
+                PaymentMethod = FormatPaymentMethod(x.PaymentMethod),
+                GrandTotal = x.NetPayable > 0 ? x.NetPayable : x.GrandTotal
             }).ToList()
         };
     }
@@ -185,12 +185,22 @@ public class SalesService(IRepository<Sale> saleRepository) : ISalesService
             SaleDate = sale.SaleDate,
             CustomerName = sale.CustomerName,
             CashierName = sale.CashierName,
-            PaymentMethod = sale.PaymentMethod.ToString(),
+            PaymentMethod = FormatPaymentMethod(sale.PaymentMethod),
             Subtotal = sale.Subtotal,
             DiscountTotal = sale.DiscountTotal,
             TaxAmount = sale.TaxAmount,
             GrandTotal = sale.GrandTotal,
+            LoyaltyPointsRedeemed = sale.LoyaltyPointsRedeemed,
+            LoyaltyAmountRedeemed = sale.LoyaltyAmountRedeemed,
+            LoyaltyPointsEarned = sale.LoyaltyPointsEarned,
+            NetPayable = sale.NetPayable > 0 ? sale.NetPayable : sale.GrandTotal,
             AmountReceived = sale.AmountReceived,
+            CashPaidAmount = sale.CashPaidAmount,
+            CardPaidAmount = sale.CardPaidAmount,
+            FundTransferAmount = sale.FundTransferAmount,
+            CardReference = sale.CardReference,
+            TransferReferenceNo = sale.TransferReferenceNo,
+            TransferProvider = sale.TransferProvider,
             BalanceReturn = sale.BalanceReturn,
             Items = sale.Items.Select(x => new InvoiceItemViewModel
             {
@@ -218,26 +228,48 @@ public class SalesService(IRepository<Sale> saleRepository) : ISalesService
 
         return sales;
     }
+
+    private static string FormatPaymentMethod(PaymentMethod paymentMethod) => paymentMethod switch
+    {
+        PaymentMethod.FundTransfer => "Fund Transfer",
+        PaymentMethod.Split => "Split Payment",
+        _ => paymentMethod.ToString()
+    };
 }
 
 public class PosService(
     IProductService productService,
     ICustomerService customerService,
+    IRepository<Customer> customerRepository,
     IRepository<Sale> saleRepository,
     IRepository<Product> productRepository,
     IInventoryService inventoryService,
-    ISalesService salesService) : IPosService
+    ISalesService salesService,
+    ILoyaltyPolicyService loyaltyPolicyService) : IPosService
 {
-    public async Task<PosPageViewModel> GetPageAsync(ICurrentUserContext currentUser) =>
-        new()
+    public async Task<PosPageViewModel> GetPageAsync(ICurrentUserContext currentUser)
+    {
+        var loyaltyPolicy = await loyaltyPolicyService.GetPolicyAsync();
+        return new PosPageViewModel
         {
             CashierName = currentUser.FullName,
             RoleName = currentUser.RoleName,
             PreviewInvoiceNo = await salesService.GetNextInvoiceNumberAsync(),
             WalkInCustomerId = await customerService.GetWalkInCustomerIdAsync(),
-            Customers = await customerService.GetLookupAsync(),
-            Products = await productService.SearchForPosAsync()
+            Customers = await customerService.GetPosLookupAsync(),
+            Products = await productService.SearchForPosAsync(),
+            LoyaltyEarnRateAmount = loyaltyPolicy.EarnRateAmount,
+            LoyaltyRedeemValue = loyaltyPolicy.RedeemValue,
+            MinimumRedeemPoints = loyaltyPolicy.MinimumRedeemPoints,
+            PaymentMethods =
+            [
+                new() { Value = nameof(PaymentMethod.Cash), Label = "Cash" },
+                new() { Value = nameof(PaymentMethod.Card), Label = "Card" },
+                new() { Value = nameof(PaymentMethod.FundTransfer), Label = "Fund Transfer" },
+                new() { Value = nameof(PaymentMethod.Split), Label = "Split Payment" }
+            ]
         };
+    }
 
     public async Task<ServiceResult<string>> CompleteCheckoutAsync(CheckoutRequestDto model, ICurrentUserContext currentUser)
     {
@@ -281,28 +313,85 @@ public class PosService(
             discountTotal += item.DiscountAmount;
         }
 
-        var grandTotal = subtotal - discountTotal + model.TaxAmount;
-        var paidAmount = model.PaymentMethod switch
+        var customer = await customerService.GetByIdAsync(model.CustomerId);
+        if (customer is null)
         {
-            PaymentMethod.Cash => model.AmountReceived,
-            PaymentMethod.Card => model.CardAmount,
-            PaymentMethod.Mixed => model.AmountReceived + model.CardAmount,
-            _ => model.AmountReceived
-        };
-
-        if (paidAmount < grandTotal)
-        {
-            return ServiceResult<string>.Failure("Received payment is less than grand total.");
+            return ServiceResult<string>.Failure("Selected customer could not be found.");
         }
 
-        var customerLookup = (await customerService.GetLookupAsync()).ToDictionary(x => x.Id, x => x.Name);
+        if (model.IsWalkInCustomer && customer.Id != await customerService.GetWalkInCustomerIdAsync())
+        {
+            model.IsWalkInCustomer = false;
+        }
+
+        var loyaltyPolicy = await loyaltyPolicyService.GetPolicyAsync();
+        var grandTotal = subtotal - discountTotal + model.TaxAmount;
+        var availablePoints = model.IsWalkInCustomer ? 0 : customer.LoyaltyPoints;
+        var requestedPoints = model.UseMaxLoyaltyPoints
+            ? availablePoints
+            : Math.Max(0, decimal.Truncate(model.RedeemedLoyaltyPoints));
+
+        if (model.IsWalkInCustomer && requestedPoints > 0)
+        {
+            return ServiceResult<string>.Failure("Walk-in customers cannot redeem loyalty points.");
+        }
+
+        if (!model.IsWalkInCustomer && requestedPoints > 0 && requestedPoints < loyaltyPolicy.MinimumRedeemPoints)
+        {
+            return ServiceResult<string>.Failure($"A minimum of {loyaltyPolicy.MinimumRedeemPoints:N0} points is required for redemption.");
+        }
+
+        if (requestedPoints > availablePoints)
+        {
+            return ServiceResult<string>.Failure("Redeemed loyalty points exceed the customer's available balance.");
+        }
+
+        var maxRedeemablePoints = loyaltyPolicy.RedeemValue <= 0
+            ? 0
+            : Math.Floor(grandTotal / loyaltyPolicy.RedeemValue);
+        var loyaltyPointsRedeemed = Math.Min(requestedPoints, maxRedeemablePoints);
+        var loyaltyAmountRedeemed = loyaltyPointsRedeemed * loyaltyPolicy.RedeemValue;
+        var netPayable = Math.Max(0, grandTotal - loyaltyAmountRedeemed);
+
+        var payment = model.Payment ?? new CheckoutPaymentBreakdownDto();
+        var paidAmount = payment.CashAmount + payment.CardAmount + payment.FundTransferAmount;
+
+        switch (model.PaymentMethod)
+        {
+            case PaymentMethod.Cash when payment.CashAmount < netPayable:
+                return ServiceResult<string>.Failure("Cash received is less than the payable total.");
+            case PaymentMethod.Cash when payment.CardAmount > 0 || payment.FundTransferAmount > 0:
+                return ServiceResult<string>.Failure("Cash checkout should only use the cash amount field.");
+            case PaymentMethod.Card when payment.CardAmount < netPayable:
+                return ServiceResult<string>.Failure("Card payment is less than the payable total.");
+            case PaymentMethod.Card when payment.CashAmount > 0 || payment.FundTransferAmount > 0:
+                return ServiceResult<string>.Failure("Card checkout should only use the card amount field.");
+            case PaymentMethod.FundTransfer when payment.FundTransferAmount < netPayable:
+                return ServiceResult<string>.Failure("Fund transfer amount is less than the payable total.");
+            case PaymentMethod.FundTransfer when string.IsNullOrWhiteSpace(payment.TransferReferenceNo):
+                return ServiceResult<string>.Failure("Fund transfer reference number is required.");
+            case PaymentMethod.FundTransfer when payment.CashAmount > 0 || payment.CardAmount > 0:
+                return ServiceResult<string>.Failure("Fund transfer checkout should only use the transfer amount field.");
+            case PaymentMethod.Split when paidAmount < netPayable:
+                return ServiceResult<string>.Failure("Combined split payment is less than the payable total.");
+        }
+
+        if (paidAmount < netPayable)
+        {
+            return ServiceResult<string>.Failure("Received payment is less than the payable total.");
+        }
+
+        var loyaltyPointsEarned = model.IsWalkInCustomer || loyaltyPolicy.EarnRateAmount <= 0
+            ? 0
+            : Math.Floor(netPayable / loyaltyPolicy.EarnRateAmount);
+
         var invoiceNo = await salesService.GetNextInvoiceNumberAsync();
         var sale = new Sale
         {
             InvoiceNo = invoiceNo,
             SaleDate = DateTime.UtcNow,
             CustomerId = model.CustomerId,
-            CustomerName = customerLookup.TryGetValue(model.CustomerId, out var customerName) ? customerName : "Walk-In Customer",
+            CustomerName = $"{customer.FullName} ({customer.CustomerCode})",
             IsWalkInCustomer = model.IsWalkInCustomer,
             CashierUserId = currentUser.UserId,
             CashierName = currentUser.FullName,
@@ -311,8 +400,18 @@ public class PosService(
             DiscountTotal = discountTotal,
             TaxAmount = model.TaxAmount,
             GrandTotal = grandTotal,
+            LoyaltyPointsRedeemed = loyaltyPointsRedeemed,
+            LoyaltyAmountRedeemed = loyaltyAmountRedeemed,
+            LoyaltyPointsEarned = loyaltyPointsEarned,
+            NetPayable = netPayable,
             AmountReceived = paidAmount,
-            BalanceReturn = paidAmount - grandTotal,
+            CashPaidAmount = payment.CashAmount,
+            CardPaidAmount = payment.CardAmount,
+            FundTransferAmount = payment.FundTransferAmount,
+            CardReference = payment.CardReference.Trim(),
+            TransferReferenceNo = payment.TransferReferenceNo.Trim(),
+            TransferProvider = payment.TransferProvider.Trim(),
+            BalanceReturn = paidAmount - netPayable,
             Notes = model.Notes,
             Items = saleItems,
             CreatedBy = currentUser.UserName
@@ -345,6 +444,14 @@ public class PosService(
                 UserName = currentUser.FullName,
                 CreatedBy = currentUser.UserName
             });
+        }
+
+        if (!model.IsWalkInCustomer)
+        {
+            customer.LoyaltyPoints = Math.Max(0, customer.LoyaltyPoints - loyaltyPointsRedeemed + loyaltyPointsEarned);
+            customer.UpdatedAt = DateTime.UtcNow;
+            customer.UpdatedBy = currentUser.UserName;
+            await customerRepository.UpdateAsync(customer);
         }
 
         return ServiceResult<string>.Success(sale.Id, $"Sale completed successfully. Invoice {invoiceNo} created.");
