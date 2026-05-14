@@ -85,83 +85,96 @@ public class DataSeeder(
             roles = await roleRepository.GetAllAsync();
         }
 
-        if (await formRepository.CountAsync() == 0)
+        var desiredForms = new List<AppForm>
         {
-            await formRepository.AddRangeAsync(
-            [
-                new AppForm { Key = FormModules.PosBilling, Name = "POS Billing", Icon = "bi bi-cart3", Route = "/Pos", SortOrder = 1, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Dashboard, Name = "Dashboard", Icon = "bi bi-grid", Route = "/Dashboard", SortOrder = 2, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Products, Name = "Products", Icon = "bi bi-box", Route = "/Products", SortOrder = 3, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Categories, Name = "Categories", Icon = "bi bi-tags", Route = "/Categories", SortOrder = 4, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Inventory, Name = "Inventory", Icon = "bi bi-stack", Route = "/Inventory", SortOrder = 5, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Customers, Name = "Customers", Icon = "bi bi-people", Route = "/Customers", SortOrder = 6, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Suppliers, Name = "Suppliers", Icon = "bi bi-truck", Route = "/Suppliers", SortOrder = 7, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Purchases, Name = "Purchases / GRN", Icon = "bi bi-journal-plus", Route = "/Purchases", SortOrder = 8, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.SalesHistory, Name = "Sales History", Icon = "bi bi-receipt-cutoff", Route = "/SalesHistory", SortOrder = 9, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Reports, Name = "Reports", Icon = "bi bi-file-earmark-bar-graph", Route = "/Reports", SortOrder = 10, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Users, Name = "Users", Icon = "bi bi-person-gear", Route = "/Users", SortOrder = 11, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.RolePermissions, Name = "Role Permissions", Icon = "bi bi-shield-lock", Route = "/RolePermissions", SortOrder = 12, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Forecasting, Name = "Forecasting", Icon = "bi bi-cpu", Route = "/Forecasting", SortOrder = 13, CreatedBy = "seed" },
-                new AppForm { Key = FormModules.Settings, Name = "Settings", Icon = "bi bi-sliders", Route = "/Settings", SortOrder = 14, CreatedBy = "seed" }
-            ]);
+            new() { Key = FormModules.PosBilling, Name = "POS Billing", Icon = "bi bi-cart3", Route = "/Pos", SortOrder = 1, CreatedBy = "seed" },
+            new() { Key = FormModules.Dashboard, Name = "Dashboard", Icon = "bi bi-grid", Route = "/Dashboard", SortOrder = 2, CreatedBy = "seed" },
+            new() { Key = FormModules.Products, Name = "Products", Icon = "bi bi-box", Route = "/Products", SortOrder = 3, CreatedBy = "seed" },
+            new() { Key = FormModules.Categories, Name = "Categories", Icon = "bi bi-tags", Route = "/Categories", SortOrder = 4, CreatedBy = "seed" },
+            new() { Key = FormModules.Inventory, Name = "Inventory", Icon = "bi bi-stack", Route = "/Inventory", SortOrder = 5, CreatedBy = "seed" },
+            new() { Key = FormModules.Customers, Name = "Customers", Icon = "bi bi-people", Route = "/Customers", SortOrder = 6, CreatedBy = "seed" },
+            new() { Key = FormModules.Suppliers, Name = "Suppliers", Icon = "bi bi-truck", Route = "/Suppliers", SortOrder = 7, CreatedBy = "seed" },
+            new() { Key = FormModules.Purchases, Name = "Purchases / GRN", Icon = "bi bi-journal-plus", Route = "/Purchases", SortOrder = 8, CreatedBy = "seed" },
+            new() { Key = FormModules.SalesHistory, Name = "Sales History", Icon = "bi bi-receipt-cutoff", Route = "/SalesHistory", SortOrder = 9, CreatedBy = "seed" },
+            new() { Key = FormModules.Reports, Name = "Reports", Icon = "bi bi-file-earmark-bar-graph", Route = "/Reports", SortOrder = 10, CreatedBy = "seed" },
+            new() { Key = FormModules.Users, Name = "Users", Icon = "bi bi-person-gear", Route = "/Users", SortOrder = 11, CreatedBy = "seed" },
+            new() { Key = FormModules.RolePermissions, Name = "Role Permissions", Icon = "bi bi-shield-lock", Route = "/RolePermissions", SortOrder = 12, CreatedBy = "seed" },
+            new() { Key = FormModules.Forecasting, Name = "Forecasting", Icon = "bi bi-cpu", Route = "/Forecasting", SortOrder = 13, CreatedBy = "seed" },
+            new() { Key = FormModules.Settings, Name = "Settings", Icon = "bi bi-sliders", Route = "/Settings", SortOrder = 14, CreatedBy = "seed" }
+        };
+
+        var existingForms = await formRepository.GetAllAsync();
+        foreach (var desiredForm in desiredForms)
+        {
+            var existingForm = existingForms.FirstOrDefault(x => x.Key.Equals(desiredForm.Key, StringComparison.OrdinalIgnoreCase));
+            if (existingForm is null)
+            {
+                await formRepository.AddAsync(desiredForm);
+                continue;
+            }
+
+            existingForm.Name = desiredForm.Name;
+            existingForm.Icon = desiredForm.Icon;
+            existingForm.Route = desiredForm.Route;
+            existingForm.SortOrder = desiredForm.SortOrder;
+            existingForm.IsActive = true;
+            existingForm.UpdatedAt = DateTime.UtcNow;
+            existingForm.UpdatedBy = "seed";
+            await formRepository.UpdateAsync(existingForm);
         }
 
-        if (await permissionRepository.CountAsync() == 0)
+        var adminRole = roles.First(x => x.Name == "Admin");
+        var cashierRole = roles.First(x => x.Name == "Cashier");
+        var managerRole = roles.First(x => x.Name == "Manager");
+        var forms = (await formRepository.GetAllAsync(x => x.IsActive)).OrderBy(x => x.SortOrder).ToList();
+        var permissions = await permissionRepository.GetAllAsync();
+
+        var cashierKeys = new[] { FormModules.PosBilling, FormModules.Customers, FormModules.SalesHistory };
+        var managerKeys = new[] { FormModules.Dashboard, FormModules.Inventory, FormModules.Reports, FormModules.Forecasting };
+
+        var roleRules = new Dictionary<string, Func<string, bool>>
         {
-            var adminRole = roles.First(x => x.Name == "Admin");
-            var cashierRole = roles.First(x => x.Name == "Cashier");
-            var managerRole = roles.First(x => x.Name == "Manager");
-            var forms = await formRepository.GetAllAsync();
-            var permissions = new List<RoleFormPermission>();
+            [adminRole.Id] = _ => true,
+            [cashierRole.Id] = key => cashierKeys.Contains(key),
+            [managerRole.Id] = key => managerKeys.Contains(key)
+        };
 
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
+        foreach (var roleRule in roleRules)
+        {
+            foreach (var form in forms)
             {
-                RoleId = adminRole.Id,
-                FormKey = form.Key,
-                CanAccess = true,
-                CreatedBy = "seed"
-            }));
+                var permission = permissions.FirstOrDefault(x => x.RoleId == roleRule.Key && x.FormKey == form.Key);
+                if (permission is null)
+                {
+                    await permissionRepository.AddAsync(new RoleFormPermission
+                    {
+                        RoleId = roleRule.Key,
+                        FormKey = form.Key,
+                        CanAccess = roleRule.Value(form.Key),
+                        CreatedBy = "seed"
+                    });
+                    continue;
+                }
 
-            var cashierKeys = new[] { FormModules.PosBilling, FormModules.Customers, FormModules.SalesHistory };
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
-            {
-                RoleId = cashierRole.Id,
-                FormKey = form.Key,
-                CanAccess = cashierKeys.Contains(form.Key),
-                CreatedBy = "seed"
-            }));
-
-            var managerKeys = new[] { FormModules.Dashboard, FormModules.Inventory, FormModules.Reports, FormModules.Forecasting };
-            permissions.AddRange(forms.Select(form => new RoleFormPermission
-            {
-                RoleId = managerRole.Id,
-                FormKey = form.Key,
-                CanAccess = managerKeys.Contains(form.Key),
-                CreatedBy = "seed"
-            }));
-
-            await permissionRepository.AddRangeAsync(permissions);
+                permission.CanAccess = roleRule.Value(form.Key);
+                permission.IsActive = true;
+                permission.UpdatedAt = DateTime.UtcNow;
+                permission.UpdatedBy = "seed";
+                await permissionRepository.UpdateAsync(permission);
+            }
         }
     }
 
     private async Task SeedUsersAsync()
     {
-        if (await userRepository.CountAsync() > 0)
-        {
-            return;
-        }
-
         var roles = await roleRepository.GetAllAsync();
         var adminRole = roles.First(x => x.Name == "Admin");
         var cashierRole = roles.First(x => x.Name == "Cashier");
         var managerRole = roles.First(x => x.Name == "Manager");
 
-        await userRepository.AddRangeAsync(
-        [
-            CreateUser("System Administrator", "admin", "admin@modernpos.local", adminRole, "Admin@123"),
-            CreateUser("Cashier User", "cashier", "cashier@modernpos.local", cashierRole, "Cashier@123"),
-            CreateUser("Store Manager", "manager", "manager@modernpos.local", managerRole, "Manager@123")
-        ]);
+        await UpsertSeedUserAsync("System Administrator", "admin", "admin@modernpos.local", adminRole, "Admin@123");
+        await UpsertSeedUserAsync("Cashier User", "cashier", "cashier@modernpos.local", cashierRole, "Cashier@123");
+        await UpsertSeedUserAsync("Store Manager", "manager", "manager@modernpos.local", managerRole, "Manager@123");
     }
 
     private async Task SeedMasterDataAsync()
@@ -423,5 +436,25 @@ public class DataSeeder(
 
         user.PasswordHash = passwordHasher.HashPassword(user, password);
         return user;
+    }
+
+    private async Task UpsertSeedUserAsync(string fullName, string username, string email, Role role, string password)
+    {
+        var user = await userRepository.GetFirstOrDefaultAsync(x => x.Username == username);
+        if (user is null)
+        {
+            await userRepository.AddAsync(CreateUser(fullName, username, email, role, password));
+            return;
+        }
+
+        user.FullName = fullName;
+        user.Email = email;
+        user.RoleId = role.Id;
+        user.RoleName = role.Name;
+        user.IsActive = true;
+        user.PasswordHash = passwordHasher.HashPassword(user, password);
+        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedBy = "seed";
+        await userRepository.UpdateAsync(user);
     }
 }
