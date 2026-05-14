@@ -9,6 +9,7 @@ This guide explains how to set up and run the full Modern POS System after cloni
 
 The POS web app can load without the ML service in some screens, but the Forecasting module needs the FastAPI service to be running. For the complete project demo, always start the ML service first.
 
+
 ## 1. Prerequisites
 
 Install these tools before running the project.
